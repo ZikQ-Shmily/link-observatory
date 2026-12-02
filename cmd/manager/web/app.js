@@ -12,7 +12,7 @@ const dateOptions = { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit
 const dateFormat = new Intl.DateTimeFormat("zh-CN", dateOptions);
 const roundDateFormat = new Intl.DateTimeFormat("zh-CN", { ...dateOptions, year: "numeric" });
 const historySize = 12;
-const mainViews = ["overview", "targets", "nodes", "events"];
+const mainViews = ["overview", "targets", "nodes", "events", "speed"];
 const observedTasks = new Map();
 let routeView = { panel: "connectivity", probe: "", direction: "out", family: 4, changeKey: "", openChangeKey: null, focusChange: false, data: null, error: "" };
 let rowDrag = null;
@@ -541,6 +541,7 @@ function render() {
   if (state.view === "targets") content.innerHTML = heading("监测目标", "可达节点 / 有效节点", action("添加目标", "target-form", "", true)) + targetTable();
   else if (state.view === "nodes") content.innerHTML = nodes();
   else if (state.view === "events") content.innerHTML = events();
+  else if (state.view === "speed") renderSpeed();
   else if (state.view === "detail") {
     const target = state.data.targets.find(target => target.id === state.targetID);
     const active = document.activeElement;
@@ -984,8 +985,8 @@ function confirmRequest(kind, item) {
     action("取消", "close") + '<button type="submit" class="action primary">确认移除</button></div></form>';
   openDialog(node ? "移除节点" : "移除目标", item.name, confirmation);
 }
-async function api(path, method = "GET", payload) {
-  const options = { method, credentials: "same-origin", cache: "no-store" };
+async function api(path, method = "GET", payload, signal) {
+  const options = { method, credentials: "same-origin", cache: "no-store", signal };
   if (payload !== undefined) {
     options.headers = { "Content-Type": "application/json" };
     options.body = JSON.stringify(payload);
@@ -1001,6 +1002,7 @@ function showLogin(text = "", success = false) {
   latestRouteLoad++;
   state.signedIn = false;
   state.data = null;
+  resetSpeed();
   observedTasks.clear();
   routeView.data = null;
   routeView.error = "";

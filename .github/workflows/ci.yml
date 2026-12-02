@@ -22,6 +22,7 @@ jobs:
           bash -n scripts/package-install.sh
           bash -n cmd/manager/install_bootstrap.sh
           node --check cmd/manager/web/app.js
+          node --check cmd/manager/web/speed.js
           go vet ./...
           go test ./...
       - name: Verify Linux ICMP loopback and permission handling

@@ -417,6 +417,7 @@ func (s *server) editTarget(w http.ResponseWriter, r *http.Request) {
 			EndpointChangedAt: now, ProbeID: "target-" + randomHex(8),
 		}
 		if target.IP == address.IP {
+			updated.Speed = target.Speed
 			updated.AlertsInitialized = target.AlertsInitialized
 			updated.ICMPAlert = target.ICMPAlert
 			updated.ICMPAlert.resetStreaks()

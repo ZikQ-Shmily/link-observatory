@@ -86,6 +86,7 @@ func run(parent context.Context) error {
 	var background sync.WaitGroup
 	background.Go(func() { runRoutes(ctx, state) })
 	background.Go(func() { runManagedUpdates(ctx, state) })
+	background.Go(func() { runSpeed(ctx, state) })
 	defer func() {
 		cancel()
 		background.Wait()

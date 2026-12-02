@@ -1,0 +1,354 @@
+package main
+
+import (
+	"cmp"
+	"maps"
+	"math"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"link-observatory/internal/protocol"
+)
+
+const speedAgentFreshness = 40 * time.Second
+
+type speedSettings struct {
+	BrowserOrigin string `json:"browser_origin,omitempty"`
+	Port          int    `json:"port,omitempty"`
+}
+
+func (settings speedSettings) port() int {
+	if protocol.ValidSpeedPort(settings.Port) {
+		return settings.Port
+	}
+	return protocol.SpeedIPerfPort
+}
+
+type speedAgent struct {
+	seen  time.Time
+	iperf bool
+}
+
+type speedTask struct {
+	protocol.SpeedJob
+	TargetID  string                 `json:"target_id"`
+	Target    string                 `json:"target_name"`
+	ProbeID   string                 `json:"probe_id,omitempty"`
+	Probe     string                 `json:"probe_name,omitempty"`
+	ExpiresAt time.Time              `json:"expires_at"`
+	Status    string                 `json:"status"`
+	Results   []protocol.SpeedResult `json:"results,omitempty"`
+	Error     string                 `json:"error,omitempty"`
+	runnerID  string
+}
+
+func (task speedTask) active() bool {
+	return task.Status == protocol.SpeedWaiting || task.Status == protocol.SpeedReady || task.Status == protocol.SpeedRunning
+}
+
+type speedTargetView struct {
+	protocol.Target
+	BrowserOrigin string `json:"browser_origin,omitempty"`
+	IPerfPort     int    `json:"iperf_port"`
+	Runner        string `json:"runner"`
+	IPerf         bool   `json:"iperf"`
+}
+
+type speedProbeView struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Location string `json:"location"`
+	ISP      string `json:"isp"`
+	Live     bool   `json:"live"`
+	IPerf    bool   `json:"iperf"`
+}
+
+type speedView struct {
+	Targets []speedTargetView `json:"targets"`
+	Probes  []speedProbeView  `json:"probes"`
+	Task    *speedTask        `json:"task,omitempty"`
+}
+
+func (s *server) speedAvailability(id string, now time.Time) (live, iperf bool) {
+	agent := s.speedAgents[id]
+	live = now.Sub(agent.seen) <= speedAgentFreshness
+	return live, live && agent.iperf
+}
+
+func (s *server) getSpeed(w http.ResponseWriter, _ *http.Request) {
+	now := time.Now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reconcileSpeed(now)
+	view := speedView{Targets: []speedTargetView{}, Probes: []speedProbeView{}, Task: s.publicSpeedTask()}
+	for _, target := range s.state.Targets {
+		live, iperf := s.speedAvailability(target.ReturnRunner, now)
+		runner := "missing"
+		if target.ReturnRunner != "" {
+			runner = "waiting"
+			if live {
+				runner = "online"
+			}
+		}
+		view.Targets = append(view.Targets, speedTargetView{
+			Target: target.Target, Runner: runner, IPerf: iperf,
+			BrowserOrigin: target.Speed.BrowserOrigin, IPerfPort: target.Speed.port(),
+		})
+	}
+	for _, node := range s.state.Nodes {
+		live, iperf := s.speedAvailability(node.ID, now)
+		view.Probes = append(view.Probes, speedProbeView{ID: node.ID, Name: node.Name, Location: node.Location, ISP: node.ISP, Live: live, IPerf: iperf})
+	}
+	rank := orderPositions(s.state.TargetOrder)
+	slices.SortFunc(view.Targets, func(a, b speedTargetView) int {
+		return cmp.Or(cmp.Compare(rank[a.ID], rank[b.ID]), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
+	rank = orderPositions(s.state.NodeOrder)
+	slices.SortFunc(view.Probes, func(a, b speedProbeView) int {
+		return cmp.Or(cmp.Compare(rank[a.ID], rank[b.ID]), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *server) setSpeed(w http.ResponseWriter, r *http.Request) {
+	var config speedSettings
+	if !decodeJSON(w, r, &config, 4096) {
+		return
+	}
+	if !protocol.ValidSpeedPort(config.Port) {
+		writeError(w, http.StatusBadRequest, "iPerf3 端口须在 1024–65535 之间。")
+		return
+	}
+	config.BrowserOrigin = strings.TrimSpace(config.BrowserOrigin)
+	if config.BrowserOrigin != "" {
+		origin, valid := protocol.SpeedOrigin(config.BrowserOrigin)
+		if !valid {
+			writeError(w, http.StatusBadRequest, "浏览器测速地址须为 HTTPS 源地址，不含路径或查询参数。")
+			return
+		}
+		config.BrowserOrigin = origin
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := r.PathValue("id")
+	target, ok := s.state.Targets[id]
+	if !ok {
+		writeError(w, http.StatusNotFound, "监测目标不存在。")
+		return
+	}
+	s.reconcileSpeed(time.Now().UTC())
+	if s.speedTask.active() && s.speedTask.TargetID == id {
+		writeError(w, http.StatusConflict, "请先结束该目标的测速。")
+		return
+	}
+	target.Speed = config
+	next := s.state
+	next.Targets = maps.Clone(next.Targets)
+	next.Targets[id] = target
+	if s.commit(w, next) {
+		writeJSON(w, http.StatusOK, config)
+	}
+}
+
+func (s *server) startSpeed(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Mode     string                `json:"mode"`
+		TargetID string                `json:"target_id"`
+		ProbeID  string                `json:"probe_id"`
+		Options  protocol.SpeedOptions `json:"options"`
+	}
+	if !decodeJSON(w, r, &input, 4096) {
+		return
+	}
+	switch input.Mode {
+	case protocol.SpeedBrowser, protocol.SpeedServer:
+		input.Options = protocol.SpeedOptions{}
+	case protocol.SpeedProbe:
+		if !input.Options.Valid() {
+			writeError(w, http.StatusBadRequest, "测速协议、方向、时长或 UDP 码率无效。")
+			return
+		}
+	default:
+		writeError(w, http.StatusBadRequest, "测速方式无效。")
+		return
+	}
+
+	now := time.Now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reconcileSpeed(now)
+	if s.speedTask.active() {
+		writeError(w, http.StatusConflict, "已有测速任务正在运行。")
+		return
+	}
+	target, ok := s.state.Targets[input.TargetID]
+	if !ok {
+		writeError(w, http.StatusNotFound, "监测目标不存在。")
+		return
+	}
+	live, iperf := s.speedAvailability(target.ReturnRunner, now)
+	if target.ReturnRunner == "" || !live {
+		writeError(w, http.StatusConflict, "测速服务器需要已部署并在线的新版回程端。")
+		return
+	}
+	job := protocol.SpeedJob{ID: randomHex(16), Mode: input.Mode, Address: target.IP, Port: target.Speed.port(), Options: input.Options}
+	task := speedTask{
+		SpeedJob: job, TargetID: target.ID, Target: target.Name,
+		Status: protocol.SpeedWaiting, ExpiresAt: now.Add(2 * time.Minute), runnerID: target.ReturnRunner,
+	}
+	if input.Mode == protocol.SpeedBrowser {
+		origin, valid := protocol.SpeedOrigin(s.cfg.publicURL)
+		_, hasEndpoint := protocol.SpeedOrigin(target.Speed.BrowserOrigin)
+		if !valid || !hasEndpoint {
+			writeError(w, http.StatusConflict, "请先配置回程端的浏览器测速 HTTPS 地址。")
+			return
+		}
+		task.Origin, task.BrowserToken = origin, randomHex(32)
+	} else if !iperf {
+		writeError(w, http.StatusConflict, "请在当前目标的回程端主机安装 iPerf3。")
+		return
+	}
+	if input.Mode == protocol.SpeedProbe {
+		probe, exists := s.state.Nodes[input.ProbeID]
+		_, probeIPerf := s.speedAvailability(probe.ID, now)
+		if !exists || !probeIPerf {
+			writeError(w, http.StatusConflict, "请选择已在线且安装 iPerf3 的新版探针。")
+			return
+		}
+		task.ProbeID, task.Probe = probe.ID, probe.Name
+	} else if input.Mode == protocol.SpeedServer {
+		task.ExpiresAt = now.Add(5 * time.Minute)
+	}
+	s.speedTask = task
+	writeJSON(w, http.StatusAccepted, struct {
+		*speedTask
+		BrowserToken string `json:"browser_token,omitempty"`
+	}{s.publicSpeedTask(), task.BrowserToken})
+}
+
+func (s *server) stopSpeed(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reconcileSpeed(time.Now().UTC())
+	if s.speedTask.ID == r.PathValue("id") && s.speedTask.active() {
+		s.speedTask.Status = protocol.SpeedStopped
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) reconcileSpeed(now time.Time) {
+	task := &s.speedTask
+	if !task.active() {
+		return
+	}
+	target := s.state.Targets[task.TargetID]
+	if target.ReturnRunner != task.runnerID || target.IP != task.Address ||
+		(task.ProbeID != "" && s.state.Nodes[task.ProbeID].Credential == "") {
+		task.Status, task.Error = protocol.SpeedStopped, "测速服务器或探针的配置已更改。"
+	} else if !now.Before(task.ExpiresAt) {
+		task.Status = protocol.SpeedExpired
+	}
+}
+
+func (s *server) publicSpeedTask() *speedTask {
+	if s.speedTask.ID == "" {
+		return nil
+	}
+	view := s.speedTask
+	view.BrowserToken, view.Origin = "", ""
+	return &view
+}
+
+func (s *server) pollSpeed(w http.ResponseWriter, r *http.Request) {
+	var input protocol.SpeedPoll
+	if !decodeJSON(w, r, &input, 8192) {
+		return
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	node, ok := s.agent(w, r)
+	if !ok {
+		return
+	}
+	if s.speedAgents == nil {
+		s.speedAgents = make(map[string]speedAgent)
+	}
+	for id, agent := range s.speedAgents {
+		if now.Sub(agent.seen) > speedAgentFreshness {
+			delete(s.speedAgents, id)
+		}
+	}
+	s.speedAgents[node.ID] = speedAgent{seen: now, iperf: input.IPerf}
+	s.reconcileSpeed(now)
+	task := &s.speedTask
+	role := ""
+	switch node.ID {
+	case task.runnerID:
+		role = "listener"
+	case task.ProbeID:
+		role = "client"
+	}
+	if !task.active() || role == "" {
+		writeJSON(w, http.StatusOK, nil)
+		return
+	}
+	if input.ID == task.ID {
+		task.acceptPoll(role, input)
+	}
+	if !task.active() || (role == "client" && task.Status == protocol.SpeedWaiting) {
+		writeJSON(w, http.StatusOK, nil)
+		return
+	}
+	job := task.SpeedJob
+	job.Role = role
+	job.SecondsLeft = int(math.Ceil(task.ExpiresAt.Sub(now).Seconds()))
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (task *speedTask) acceptPoll(role string, input protocol.SpeedPoll) {
+	switch {
+	case input.Status == protocol.SpeedFailed:
+		task.Status = protocol.SpeedFailed
+		task.Error = input.Error
+		if len(task.Error) > 750 {
+			task.Error = task.Error[:750]
+		}
+	case role == "listener" && input.Status == protocol.SpeedReady && task.Status == protocol.SpeedWaiting:
+		task.Status = protocol.SpeedReady
+	case role == "client" && input.Status == protocol.SpeedRunning && task.Status == protocol.SpeedReady:
+		task.Status = protocol.SpeedRunning
+	case role == "client" && input.Status == protocol.SpeedDone && task.Status != protocol.SpeedWaiting:
+		directions := []string{task.Options.Direction}
+		if task.Options.Direction == "both" {
+			directions = []string{"forward", "reverse"}
+		}
+		if len(directions) == len(input.Results) {
+			for i, result := range input.Results {
+				if result.Direction != directions[i] || result.BitsPerSecond < 0 || result.JitterMS < 0 ||
+					result.LostPercent < 0 || result.LostPercent > 100 {
+					return
+				}
+			}
+			task.Status, task.Results = protocol.SpeedDone, input.Results
+		}
+	}
+}
+
+func (s *server) speedCSP() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sources := []string{"'self'"}
+	seen := make(map[string]bool)
+	for _, target := range s.state.Targets {
+		origin, valid := protocol.SpeedOrigin(target.Speed.BrowserOrigin)
+		if valid && !seen[origin] {
+			seen[origin] = true
+			sources = append(sources, origin+protocol.SpeedHTTPPath)
+		}
+	}
+	slices.Sort(sources[1:])
+	return strings.Join(sources, " ")
+}

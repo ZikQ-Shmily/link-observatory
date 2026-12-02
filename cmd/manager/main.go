@@ -69,6 +69,8 @@ type server struct {
 	failures               map[string]loginFailures
 	passwordFailures       loginFailures // Protected by adminGate's exclusive lock.
 	resolveLatestInstaller func(context.Context) (installerRelease, error)
+	speedTask              speedTask
+	speedAgents            map[string]speedAgent
 }
 
 func main() {
@@ -180,7 +182,7 @@ func (s *server) routes() http.Handler {
 	}
 	mux := http.NewServeMux()
 	files := http.FileServer(http.FS(assets))
-	for _, path := range []string{"/styles.css", "/app.js", "/logo.svg", "/icon.svg"} {
+	for _, path := range []string{"/styles.css", "/app.js", "/speed.js", "/logo.svg", "/icon.svg"} {
 		mux.Handle("GET "+path, files)
 	}
 	mux.Handle("GET /{$}", files)
@@ -193,6 +195,10 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/logout", s.admin(s.logout))
 	mux.HandleFunc("POST /api/admin/password", s.protectAdmin(s.changePassword, &s.adminGate))
 	mux.HandleFunc("GET /api/admin/state", s.admin(s.adminState))
+	mux.HandleFunc("GET /api/admin/speed", s.admin(s.getSpeed))
+	mux.HandleFunc("PUT /api/admin/targets/{id}/speed", s.admin(s.setSpeed))
+	mux.HandleFunc("POST /api/admin/speed/jobs", s.admin(s.startSpeed))
+	mux.HandleFunc("DELETE /api/admin/speed/jobs/{id}", s.admin(s.stopSpeed))
 	mux.HandleFunc("PUT /api/admin/settings", s.admin(s.updateSettings))
 	mux.HandleFunc("GET /api/admin/mail", s.admin(s.getMailSettings))
 	mux.HandleFunc("PUT /api/admin/mail", s.admin(s.updateMailSettings))
@@ -221,10 +227,15 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST "+protocol.UpdatePollPath, s.pollUpdate)
 	mux.HandleFunc("POST "+protocol.RoutePollPath, s.routePoll)
 	mux.HandleFunc("POST "+protocol.RouteResultPath, s.routeResult)
+	mux.HandleFunc("POST "+protocol.SpeedPollPath, s.pollSpeed)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		csp := "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		if r.URL.Path == "/" {
+			csp += "; connect-src " + s.speedCSP()
+		}
+		w.Header().Set("Content-Security-Policy", csp)
 		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)
 	})

@@ -71,6 +71,7 @@ type targetRecord struct {
 	Route             routeSettings      `json:"route,omitzero"`
 	ManualTrace       manualRouteRound   `json:"manual_trace,omitzero"`
 	ReturnRunner      string             `json:"return_runner,omitempty"`
+	Speed             speedSettings      `json:"speed,omitzero"`
 }
 
 func (target *targetRecord) resetEvidenceStreaks() {

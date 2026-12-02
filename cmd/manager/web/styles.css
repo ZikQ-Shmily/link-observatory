@@ -456,6 +456,48 @@ body { margin: 0; background: #fdfdfd; }
   #ip-monitor-console .account-actions { position: absolute; top: 14px; right: var(--gutter); }
 }
 #ip-monitor-console .reorder-name { display: flex; align-items: center; gap: 8px; }
+#ip-monitor-console .speed-modes { margin-bottom: 16px; }
+#ip-monitor-console .speed-path {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+#ip-monitor-console .speed-path > div { display: grid; gap: 4px; overflow-wrap: anywhere; }
+#ip-monitor-console .speed-arrow { font-size: 22px; color: var(--muted); }
+#ip-monitor-console :is(.speed-form,.speed-results) { padding: 16px 20px; }
+#ip-monitor-console .speed-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px 16px; }
+#ip-monitor-console .speed-fields select {
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+#ip-monitor-console .speed-fields select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#ip-monitor-console .speed-form [data-speed-help]:not(:empty) { margin-top: 10px; }
+#ip-monitor-console .speed-actions { display: flex; gap: 8px; margin-top: 14px; }
+#ip-monitor-console .speed-results header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+#ip-monitor-console .speed-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }
+#ip-monitor-console .speed-metrics > div { padding: 12px 14px; background: var(--surface-soft); border-radius: 8px; }
+#ip-monitor-console .speed-metrics dt { color: var(--muted); }
+#ip-monitor-console .speed-metrics dd { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#ip-monitor-console .speed-metrics small { color: var(--muted); font-size: 12px; font-weight: 500; }
+#ip-monitor-console .speed-command { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; margin-bottom: 8px; }
+#ip-monitor-console .speed-command input { display: block; width: 100%; margin-top: 4px; font-family: var(--mono); }
+@media (max-width: 495px) {
+  #ip-monitor-console .speed-path { gap: 8px; }
+  #ip-monitor-console .speed-command { grid-template-columns: 1fr; }
+  #ip-monitor-console .speed-command button { justify-self: start; }
+}
 #ip-monitor-console .reorder-name > div { min-width: 0; }
 #ip-monitor-console .reorder-grip {
   display: grid;

@@ -1,0 +1,97 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"link-observatory/internal/protocol"
+)
+
+func TestSpeedJobsUseBoundRunnerAndSelectedProbe(t *testing.T) {
+	const targetID = "target"
+	probe := nodeRecord{ID: "probe", Name: "探针", Credential: digest("probe-key")}
+	other := nodeRecord{ID: "other", Credential: digest("other-key")}
+	runner := nodeRecord{ID: "return", Credential: digest("return-key"), ReturnTarget: targetID}
+	s := &server{
+		cfg:      settings{publicURL: "https://monitor.example.com", cookieSecure: true},
+		sessions: map[string]time.Time{"admin": time.Now().Add(time.Hour)},
+		state: diskState{
+			Nodes:        map[string]nodeRecord{probe.ID: probe, other.ID: other},
+			RouteRunners: map[string]nodeRecord{runner.ID: runner},
+			Targets: map[string]targetRecord{targetID: {
+				Target:       protocol.Target{ID: targetID, Name: "测试目标", IP: "speed.example.com", Port: 443},
+				ReturnRunner: runner.ID,
+				Speed:        speedSettings{BrowserOrigin: "https://speed.example.com", Port: 5202},
+			}},
+		},
+	}
+	poll := func(id string, report protocol.SpeedPoll) *protocol.SpeedJob {
+		t.Helper()
+		report.IPerf = true
+		req := scheduleRequest(t, http.MethodPost, protocol.SpeedPollPath, report)
+		req.Header.Set("X-Node-ID", id)
+		req.Header.Set("Authorization", "Bearer "+id+"-key")
+		reply := httptest.NewRecorder()
+		s.routes().ServeHTTP(reply, req)
+		var job *protocol.SpeedJob
+		if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &job) != nil {
+			t.Fatalf("poll %s: %d %s", id, reply.Code, reply.Body)
+		}
+		return job
+	}
+	poll(runner.ID, protocol.SpeedPoll{})
+	poll(probe.ID, protocol.SpeedPoll{})
+	start := func(mode string, want int) *protocol.SpeedJob {
+		t.Helper()
+		reply := adminTestRequest(t, s, http.MethodPost, "/api/admin/speed/jobs", map[string]any{
+			"mode": mode, "target_id": targetID, "probe_id": probe.ID,
+			"options": protocol.SpeedOptions{Protocol: "udp", Direction: "both", Seconds: 5, UDPMbps: 20},
+		}, want)
+		var job protocol.SpeedJob
+		if err := json.Unmarshal(reply.Body.Bytes(), &job); err != nil {
+			t.Fatal(err)
+		}
+		return &job
+	}
+	job := start(protocol.SpeedProbe, http.StatusAccepted)
+	start(protocol.SpeedServer, http.StatusConflict)
+	if poll(probe.ID, protocol.SpeedPoll{}) != nil {
+		t.Fatal("the probe received a test before the server was ready")
+	}
+	listener := poll(runner.ID, protocol.SpeedPoll{})
+	if listener == nil || listener.ID != job.ID || listener.Role != "listener" || listener.Port != 5202 {
+		t.Fatalf("unexpected listener job: %+v", listener)
+	}
+	poll(runner.ID, protocol.SpeedPoll{ID: job.ID, Status: protocol.SpeedReady})
+	if poll(other.ID, protocol.SpeedPoll{}) != nil {
+		t.Fatal("an unselected probe received the job")
+	}
+	client := poll(probe.ID, protocol.SpeedPoll{})
+	if client == nil || client.Role != "client" || client.Options != job.Options || client.Address != "speed.example.com" {
+		t.Fatalf("unexpected client job: %+v", client)
+	}
+	results := []protocol.SpeedResult{
+		{Direction: "forward", BitsPerSecond: 18e6, LostPercent: 4, JitterMS: 0.4},
+		{Direction: "reverse", BitsPerSecond: 19e6, JitterMS: 0.2},
+	}
+	poll(probe.ID, protocol.SpeedPoll{ID: job.ID, Status: protocol.SpeedDone, Results: results})
+	if s.speedTask.Status != protocol.SpeedDone || s.speedTask.Results[0] != results[0] || poll(runner.ID, protocol.SpeedPoll{}) != nil {
+		t.Fatalf("finished job did not release listener: %+v", s.speedTask)
+	}
+
+	browser := start(protocol.SpeedBrowser, http.StatusAccepted)
+	reply := adminTestRequest(t, s, http.MethodGet, "/api/admin/speed", nil, http.StatusOK)
+	browserListener := poll(runner.ID, protocol.SpeedPoll{})
+	if len(browser.BrowserToken) != 64 || strings.Contains(reply.Body.String(), browser.BrowserToken) ||
+		browserListener == nil || browserListener.BrowserToken != browser.BrowserToken || browserListener.Origin != s.cfg.publicURL {
+		t.Fatal("browser token was not scoped to the requesting session and bound listener")
+	}
+	adminTestRequest(t, s, http.MethodDelete, "/api/admin/speed/jobs/"+browser.ID, nil, http.StatusNoContent)
+	if poll(runner.ID, protocol.SpeedPoll{}) != nil || s.speedTask.Status != protocol.SpeedStopped {
+		t.Fatal("stopping the task did not revoke its listener")
+	}
+}

@@ -83,6 +83,35 @@ docker compose up -d --no-build
 
 去程和回程按探针、地址族及实际目标 IP 分别比较。连续两轮确认同一跳点变化后写入「变化记录」。打开「邮件提醒」并勾选「路由变化」可接收含变化跳点的邮件。出口 IP 变化会单独记录，回程重新建立对比基线。
 
+## 网络测速
+
+将管理端、目标主机上的回程端及发起测速的探针更新到 v2.2.0。登录后打开「网络测速」，选择已经绑定回程端的监测目标。
+
+- **探针 iPerf3**。在发起探针和目标主机安装 `iperf3`。选择 TCP 或 UDP、测试方向及每方向时长。UDP 可设置 1–1000 Mbps 的目标码率，结果显示接收速率、丢包率和抖动。
+- **iPerf3 服务端**。仅在目标主机启动监听，最多运行 5 分钟。就绪后可复制 TCP 或 UDP 的上传和下载命令，在本机终端执行。默认端口为 5201，可在「测速设置」中修改。目标端需放行该端口的 TCP，使用 UDP 时也需放行同号 UDP 端口。
+- **浏览器测速**。填写目标主机的 HTTPS 源地址，例如 `https://speed.example.com`，并将该源地址上的 `/link-speed/` 代理至同一台目标主机的 `127.0.0.1:8765`。管理端按需启动测速端点，浏览器直连目标，显示上传、下载和 HTTP 往返时间。
+
+浏览器测速的 Nginx 配置可放在测速域名的 HTTPS 站点内。保留原始路径及请求头，关闭此路径的压缩和缓存。
+
+~~~nginx
+location /link-speed/ {
+    proxy_pass http://127.0.0.1:8765;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_cache off;
+    gzip off;
+    client_max_body_size 32m;
+}
+~~~
+
+本机手动测试 UDP 的命令示例。第一条测试上传，第二条测试下载。
+
+~~~sh
+iperf3 -c speed.example.com -p 5201 -t 10 -u -b 20M
+iperf3 -c speed.example.com -p 5201 -t 10 -u -b 20M -R
+~~~
+
 ## GitHub 构建
 
 推送分支触发 CI。推送 v0.1.1 这类版本标签触发 Release，生成 amd64 和 arm64 的 Linux 探针、管理端二进制、可导入的 Docker 镜像归档及校验清单。发行版内的 install.sh 由工作流注入探针二进制摘要，安装命令使用该发行版脚本。GHCR 发布对应版本和最新稳定版的 latest 标签。
