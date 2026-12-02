@@ -311,6 +311,14 @@ func (s *server) pollSpeed(w http.ResponseWriter, r *http.Request) {
 func (task *speedTask) acceptPoll(role string, input protocol.SpeedPoll) {
 	switch {
 	case input.Status == protocol.SpeedFailed:
+		if role == "client" {
+			if task.Status == protocol.SpeedWaiting {
+				return
+			}
+			if validSpeedResults(task.Options.Direction, input.Results, false) {
+				task.Results = input.Results
+			}
+		}
 		task.Status = protocol.SpeedFailed
 		task.Error = input.Error
 		if len(task.Error) > 750 {
@@ -320,21 +328,29 @@ func (task *speedTask) acceptPoll(role string, input protocol.SpeedPoll) {
 		task.Status = protocol.SpeedReady
 	case role == "client" && input.Status == protocol.SpeedRunning && task.Status == protocol.SpeedReady:
 		task.Status = protocol.SpeedRunning
-	case role == "client" && input.Status == protocol.SpeedDone && task.Status != protocol.SpeedWaiting:
-		directions := []string{task.Options.Direction}
-		if task.Options.Direction == "both" {
-			directions = []string{"forward", "reverse"}
-		}
-		if len(directions) == len(input.Results) {
-			for i, result := range input.Results {
-				if result.Direction != directions[i] || result.BitsPerSecond < 0 || result.JitterMS < 0 ||
-					result.LostPercent < 0 || result.LostPercent > 100 {
-					return
-				}
-			}
-			task.Status, task.Results = protocol.SpeedDone, input.Results
-		}
+	case role == "client" && input.Status == protocol.SpeedDone && task.Status != protocol.SpeedWaiting &&
+		validSpeedResults(task.Options.Direction, input.Results, true):
+		task.Status, task.Results = protocol.SpeedDone, input.Results
 	}
+}
+
+func validSpeedResults(direction string, results []protocol.SpeedResult, complete bool) bool {
+	remaining := []string{direction}
+	if direction == "both" {
+		remaining = []string{"forward", "reverse"}
+	}
+	if complete && len(results) != len(remaining) {
+		return false
+	}
+	for _, result := range results {
+		index := slices.Index(remaining, result.Direction)
+		if index < 0 || result.BitsPerSecond < 0 || result.JitterMS < 0 ||
+			result.LostPercent < 0 || result.LostPercent > 100 {
+			return false
+		}
+		remaining = remaining[index+1:]
+	}
+	return true
 }
 
 func (s *server) speedCSP() string {

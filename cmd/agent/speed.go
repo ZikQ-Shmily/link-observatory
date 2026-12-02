@@ -88,6 +88,7 @@ func startSpeedRun(parent context.Context, job protocol.SpeedJob, iperf string) 
 	go func() {
 		defer close(run.done)
 		defer cancel()
+		var results []protocol.SpeedResult
 		var err error
 		switch {
 		case job.Mode == protocol.SpeedBrowser:
@@ -98,14 +99,13 @@ func startSpeedRun(parent context.Context, job protocol.SpeedJob, iperf string) 
 			err = run.serveIPerf(ctx, iperf)
 		default:
 			run.set(protocol.SpeedRunning, nil, nil)
-			var results []protocol.SpeedResult
 			results, err = measureIPerf(ctx, iperf, job)
 			if err == nil {
 				run.set(protocol.SpeedDone, results, nil)
 			}
 		}
 		if err != nil && ctx.Err() == nil {
-			run.set(protocol.SpeedFailed, nil, err)
+			run.set(protocol.SpeedFailed, results, err)
 		}
 	}()
 	return run
@@ -177,27 +177,56 @@ func measureIPerf(ctx context.Context, iperf string, job protocol.SpeedJob) ([]p
 		directions = []string{"forward", "reverse"}
 	}
 	results := make([]protocol.SpeedResult, 0, len(directions))
+	var failures []error
 	for _, direction := range directions {
-		result, err := iperfDirection(ctx, iperf, job, direction)
+		if ctx.Err() != nil {
+			return results, ctx.Err()
+		}
+		result, err := iperfDirection(ctx, iperf, job, direction, len(results) > 0)
 		if err != nil {
-			return nil, err
+			label := "探针 → 服务器"
+			if direction == "reverse" {
+				label = "服务器 → 探针"
+			}
+			failures = append(failures, fmt.Errorf("%s未完成。%w", label, err))
+			continue
 		}
 		results = append(results, result)
 	}
-	return results, nil
+	return results, errors.Join(failures...)
 }
 
-func iperfDirection(parent context.Context, iperf string, job protocol.SpeedJob, direction string) (protocol.SpeedResult, error) {
+type iperfStartupError struct{ error }
+
+func iperfDirection(parent context.Context, iperf string, job protocol.SpeedJob, direction string, retryHandoff bool) (protocol.SpeedResult, error) {
 	options := job.Options
 	ctx, cancel := context.WithTimeout(parent, time.Duration(options.Seconds+12)*time.Second)
 	defer cancel()
 	args := []string{"-J", "-c", job.Address, "-p", strconv.Itoa(job.Port), "-t", strconv.Itoa(options.Seconds), "--connect-timeout", "5000"}
-	if options.Protocol == "udp" {
+	udp := options.Protocol == "udp"
+	if udp {
 		args = append(args, "-u", "-b", strconv.Itoa(options.UDPMbps)+"M")
 	}
 	if direction == "reverse" {
 		args = append(args, "-R")
 	}
+	result, err := runIPerfClient(ctx, iperf, direction, udp, args)
+	var startup *iperfStartupError
+	if !retryHandoff || !errors.As(err, &startup) {
+		return result, err
+	}
+	// A successful client can exit before the listener closes its control connection.
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return result, ctx.Err()
+	case <-timer.C:
+		return runIPerfClient(ctx, iperf, direction, udp, args)
+	}
+}
+
+func runIPerfClient(ctx context.Context, iperf, direction string, udp bool, args []string) (protocol.SpeedResult, error) {
 	cmd := speedCommand(ctx, iperf, args...)
 	stdout, stderr := &speedOutput{limit: 256 << 10}, &speedOutput{limit: 1024}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -205,7 +234,7 @@ func iperfDirection(parent context.Context, iperf string, job protocol.SpeedJob,
 	if ctx.Err() != nil {
 		return protocol.SpeedResult{}, errors.New("iPerf3 测速超时。")
 	}
-	return decodeIPerf(stdout.buffer.Bytes(), direction, options.Protocol == "udp", stderr.buffer.String(), err)
+	return decodeIPerf(stdout.buffer.Bytes(), direction, udp, stderr.buffer.String(), err)
 }
 
 func decodeIPerf(data []byte, direction string, udp bool, stderr string, cmdError error) (protocol.SpeedResult, error) {
@@ -215,8 +244,13 @@ func decodeIPerf(data []byte, direction string, udp bool, stderr string, cmdErro
 		LostPercent   *float64 `json:"lost_percent"`
 	}
 	var report struct {
-		Error string `json:"error"`
-		End   struct {
+		Error     string            `json:"error"`
+		Intervals []json.RawMessage `json:"intervals"`
+		Start     struct {
+			Connected []json.RawMessage `json:"connected"`
+			TestStart json.RawMessage   `json:"test_start"`
+		} `json:"start"`
+		End struct {
 			Received *summary `json:"sum_received"`
 			UDP      *summary `json:"sum"`
 		} `json:"end"`
@@ -225,7 +259,17 @@ func decodeIPerf(data []byte, direction string, udp bool, stderr string, cmdErro
 		return protocol.SpeedResult{}, iperfError("无法读取 iPerf3 测速结果", stderr, cmdError)
 	}
 	if report.Error != "" || cmdError != nil {
-		return protocol.SpeedResult{}, iperfError("iPerf3 测速失败", report.Error, cmdError)
+		err := iperfError("iPerf3 测速失败", report.Error, cmdError)
+		message := strings.ToLower(report.Error)
+		handoffFailure := strings.Contains(message, "server is busy running a test") ||
+			strings.Contains(message, "unable to receive control message") && strings.Contains(message, "connection reset by peer") ||
+			strings.Contains(message, "unable to connect to server") && strings.Contains(message, "connection refused")
+		if handoffFailure && report.Start.TestStart == nil &&
+			report.Start.Connected != nil && len(report.Start.Connected) == 0 &&
+			report.Intervals != nil && len(report.Intervals) == 0 {
+			err = &iperfStartupError{err}
+		}
+		return protocol.SpeedResult{}, err
 	}
 	stats := report.End.Received
 	if udp && (stats == nil || stats.JitterMS == nil || stats.LostPercent == nil) {

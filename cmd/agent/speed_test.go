@@ -1,13 +1,100 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"link-observatory/internal/protocol"
 )
+
+func TestMeasureIPerfRetainsCompletedDirections(t *testing.T) {
+	for _, test := range []struct {
+		fail, complete, label string
+	}{
+		{"forward", "reverse", "探针 → 服务器未完成"},
+		{"reverse", "forward", "服务器 → 探针未完成"},
+	} {
+		t.Run(test.fail, func(t *testing.T) {
+			iperf := filepath.Join(t.TempDir(), "iperf3")
+			script := `#!/bin/sh
+direction=forward
+for arg in "$@"; do
+  if [ "$arg" = "-R" ]; then direction=reverse; fi
+done
+if [ "$direction" = "` + test.fail + `" ]; then
+  printf '%s\n' '{"error":"unable to receive control message: Connection reset by peer"}'
+  exit 1
+fi
+printf '%s\n' '{"end":{"sum_received":{"bits_per_second":1000000}}}'
+`
+			if err := os.WriteFile(iperf, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			results, err := measureIPerf(t.Context(), iperf, protocol.SpeedJob{
+				Address: "127.0.0.1", Port: 5201,
+				Options: protocol.SpeedOptions{Protocol: "tcp", Direction: "both", Seconds: 5},
+			})
+			if err == nil || !strings.Contains(err.Error(), test.label) || !strings.Contains(err.Error(), "Connection reset by peer") {
+				t.Fatalf("failure missing direction or cause: %v", err)
+			}
+			if len(results) != 1 || results[0].Direction != test.complete || results[0].BitsPerSecond != 1000000 {
+				t.Fatalf("completed direction missing: %+v", results)
+			}
+		})
+	}
+}
+
+func TestMeasureIPerfRetriesSecondDirectionOnStartupFault(t *testing.T) {
+	iperf := filepath.Join(t.TempDir(), "iperf3")
+	script := `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "-R" ] && [ ! -f "$0.retried" ]; then
+    touch "$0.retried"
+    printf '%s\n' '{"start":{"connected":[]},"intervals":[],"error":"the server is busy running a test. try again later"}'
+    exit 1
+  fi
+done
+printf '%s\n' '{"end":{"sum_received":{"bits_per_second":1000000}}}'
+`
+	if err := os.WriteFile(iperf, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	job := protocol.SpeedJob{
+		Address: "127.0.0.1", Port: 5201,
+		Options: protocol.SpeedOptions{Protocol: "tcp", Direction: "both", Seconds: 5},
+	}
+	results, err := measureIPerf(t.Context(), iperf, job)
+	if err != nil || len(results) != 2 || results[0].Direction != "forward" || results[1].Direction != "reverse" {
+		t.Fatalf("second direction did not recover: %+v, %v", results, err)
+	}
+}
+
+func TestIPerfResetRetryRequiresStartupState(t *testing.T) {
+	const reset = `"error":"unable to receive control message - port may not be available, the other side may have stopped running, etc.: Connection reset by peer"`
+	for _, test := range []struct {
+		name, state string
+		want        bool
+	}{
+		{"before starting", `"start":{"connected":[]},"intervals":[]`, true},
+		{"connected", `"start":{"connected":[{}]},"intervals":[]`, false},
+		{"test started", `"start":{"connected":[],"test_start":{}},"intervals":[]`, false},
+		{"received samples", `"start":{"connected":[]},"intervals":[{}]`, false},
+		{"missing state", `"start":{}`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := decodeIPerf([]byte("{"+test.state+","+reset+"}"), "reverse", false, "", nil)
+			var startup *iperfStartupError
+			if err == nil || errors.As(err, &startup) != test.want {
+				t.Fatalf("unexpected startup classification: %T %v", err, err)
+			}
+		})
+	}
+}
 
 func TestIPerfUsesReceiverForUDP(t *testing.T) {
 	payload := `{"end":{"sum":{"bits_per_second":20000000,"jitter_ms":0,"lost_percent":0},"sum_received":

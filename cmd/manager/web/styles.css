@@ -456,7 +456,6 @@ body { margin: 0; background: #fdfdfd; }
   #ip-monitor-console .account-actions { position: absolute; top: 14px; right: var(--gutter); }
 }
 #ip-monitor-console .reorder-name { display: flex; align-items: center; gap: 8px; }
-#ip-monitor-console .speed-modes { margin-bottom: 16px; }
 #ip-monitor-console .speed-path {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -486,6 +485,7 @@ body { margin: 0; background: #fdfdfd; }
 #ip-monitor-console .speed-form [data-speed-help]:not(:empty) { margin-top: 10px; }
 #ip-monitor-console .speed-actions { display: flex; gap: 8px; margin-top: 14px; }
 #ip-monitor-console .speed-results header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+#ip-monitor-console .speed-results .form-message { white-space: pre-line; }
 #ip-monitor-console .speed-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }
 #ip-monitor-console .speed-metrics > div { padding: 12px 14px; background: var(--surface-soft); border-radius: 8px; }
 #ip-monitor-console .speed-metrics dt { color: var(--muted); }
@@ -541,6 +541,7 @@ body { margin: 0; background: #fdfdfd; }
 }
 #ip-monitor-console .route-filters { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 #ip-monitor-console [aria-label="目标详情"].route-filters { justify-content: flex-start; margin: 0 0 16px; }
+#ip-monitor-console .route-filters.speed-modes { justify-content: flex-start; margin-bottom: 16px; }
 #ip-monitor-console .route-filters .action[aria-pressed="true"] {
   color: var(--panel);
   background: var(--ink);

@@ -95,3 +95,21 @@ func TestSpeedJobsUseBoundRunnerAndSelectedProbe(t *testing.T) {
 		t.Fatal("stopping the task did not revoke its listener")
 	}
 }
+
+func TestSpeedTaskAcceptsPartialClientResults(t *testing.T) {
+	result := protocol.SpeedResult{Direction: "reverse", BitsPerSecond: 20e6}
+	report := protocol.SpeedPoll{Status: protocol.SpeedFailed, Results: []protocol.SpeedResult{result}, Error: "探针 → 服务器未完成。"}
+	task := speedTask{
+		SpeedJob: protocol.SpeedJob{Options: protocol.SpeedOptions{Direction: "both"}},
+		Status:   protocol.SpeedRunning,
+	}
+	task.acceptPoll("client", report)
+	if task.Status != protocol.SpeedFailed || len(task.Results) != 1 || task.Results[0] != result || task.Error != report.Error {
+		t.Fatalf("partial result lost: %+v", task)
+	}
+	if validSpeedResults("both", report.Results, true) ||
+		validSpeedResults("forward", report.Results, false) ||
+		validSpeedResults("both", []protocol.SpeedResult{result, result}, false) {
+		t.Fatal("accepted incomplete, unrelated, or duplicate directions")
+	}
+}

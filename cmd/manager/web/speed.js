@@ -149,7 +149,8 @@ function updateSpeedResults(page, task) {
   const active = speedsActive(task);
   const statusLabels = { waiting: "正在启动服务", ready: "服务已就绪", running: "测速中", done: "测速完成",
     failed: "测速失败", stopped: "已停止", expired: "已到期" };
-  const taskLabel = task ? [task.target_name, task.probe_name, statusLabels[task.status]].filter(Boolean).join(" · ") : "";
+  const stateLabel = task?.status === "failed" && task.results?.length ? "部分测速失败" : statusLabels[task?.status];
+  const taskLabel = task ? [task.target_name, task.probe_name, stateLabel].filter(Boolean).join(" · ") : "";
   const status = mode === "browser" && browserStatus ? browserStatus : matches || active ? taskLabel : "";
   const statusNode = page.querySelector("[data-speed-status]");
   if (statusNode.textContent !== status) statusNode.textContent = status;
