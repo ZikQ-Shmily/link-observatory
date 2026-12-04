@@ -16,10 +16,7 @@ import (
 	"link-observatory/internal/protocol"
 )
 
-const (
-	maxSpeedBody   = 32 << 20
-	speedByteQuota = 128 << 20
-)
+const maxSpeedBody = protocol.BrowserRequestMiB << 20
 
 type browserSpeed struct {
 	origin, token   string
@@ -27,6 +24,7 @@ type browserSpeed struct {
 	active          chan struct{}
 	mu              sync.Mutex
 	pings, down, up int
+	quota           int
 }
 
 func (run *speedRun) serveBrowser(ctx context.Context) error {
@@ -38,6 +36,7 @@ func (run *speedRun) serveBrowser(ctx context.Context) error {
 	test := &browserSpeed{
 		origin: run.job.Origin, token: run.job.BrowserToken,
 		data: make([]byte, 32<<10), active: make(chan struct{}, 2),
+		quota: protocol.SupportedBrowserQuota(run.job.BrowserQuotaMiB) << 20,
 	}
 	rand.Read(test.data)
 	server := &http.Server{
@@ -153,7 +152,7 @@ func (test *browserSpeed) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (test *browserSpeed) reserve(used *int, bytes int) bool {
 	test.mu.Lock()
 	defer test.mu.Unlock()
-	if *used+bytes > speedByteQuota {
+	if *used+bytes > test.quota {
 		return false
 	}
 	*used += bytes

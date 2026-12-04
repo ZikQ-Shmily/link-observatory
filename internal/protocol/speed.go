@@ -15,6 +15,10 @@ const (
 	SpeedIPerfPort = 5201
 	MaxUDPMbps     = 1000
 
+	BrowserRequestMiB     = 32
+	BrowserLegacyQuotaMiB = 128
+	BrowserMaxQuotaMiB    = 512
+
 	SpeedBrowser = "browser"
 	SpeedProbe   = "probe"
 	SpeedServer  = "server"
@@ -39,6 +43,24 @@ func ValidSpeedPort(port int) bool {
 	return port >= 1024 && port <= 65535
 }
 
+func BrowserQuotaForSeconds(seconds int) int {
+	switch seconds {
+	case 5:
+		return BrowserLegacyQuotaMiB
+	case 10:
+		return 256
+	case 20:
+		return BrowserMaxQuotaMiB
+	default:
+		return 0
+	}
+}
+
+// An omitted quota from a previous version represents its original 128 MiB limit.
+func SupportedBrowserQuota(quotaMiB int) int {
+	return min(BrowserMaxQuotaMiB, max(BrowserLegacyQuotaMiB, quotaMiB))
+}
+
 func (options SpeedOptions) Valid() bool {
 	return (options.Seconds == 5 || options.Seconds == 10 || options.Seconds == 20) &&
 		(options.Direction == "forward" || options.Direction == "reverse" || options.Direction == "both") &&
@@ -47,15 +69,16 @@ func (options SpeedOptions) Valid() bool {
 }
 
 type SpeedJob struct {
-	ID           string       `json:"id"`
-	Mode         string       `json:"mode"`
-	Role         string       `json:"role"`
-	SecondsLeft  int          `json:"seconds_left"`
-	Address      string       `json:"address,omitempty"`
-	Port         int          `json:"port,omitempty"`
-	Options      SpeedOptions `json:"options,omitzero"`
-	BrowserToken string       `json:"browser_token,omitempty"`
-	Origin       string       `json:"origin,omitempty"`
+	ID              string       `json:"id"`
+	Mode            string       `json:"mode"`
+	Role            string       `json:"role"`
+	SecondsLeft     int          `json:"seconds_left"`
+	Address         string       `json:"address,omitempty"`
+	Port            int          `json:"port,omitempty"`
+	Options         SpeedOptions `json:"options,omitzero"`
+	BrowserToken    string       `json:"browser_token,omitempty"`
+	BrowserQuotaMiB int          `json:"browser_quota_mib,omitempty"`
+	Origin          string       `json:"origin,omitempty"`
 }
 
 type SpeedResult struct {
@@ -65,12 +88,20 @@ type SpeedResult struct {
 	LostPercent   float64 `json:"lost_percent,omitempty"`
 }
 
+type SpeedProgress struct {
+	Direction      string  `json:"direction"`
+	BitsPerSecond  float64 `json:"bits_per_second"`
+	ElapsedSeconds float64 `json:"elapsed_seconds"`
+}
+
 type SpeedPoll struct {
-	IPerf   bool          `json:"iperf"`
-	ID      string        `json:"id,omitempty"`
-	Status  string        `json:"status,omitempty"`
-	Results []SpeedResult `json:"results,omitempty"`
-	Error   string        `json:"error,omitempty"`
+	IPerf         bool           `json:"iperf"`
+	BrowserMaxMiB int            `json:"browser_max_mib,omitempty"`
+	ID            string         `json:"id,omitempty"`
+	Status        string         `json:"status,omitempty"`
+	Results       []SpeedResult  `json:"results,omitempty"`
+	Error         string         `json:"error,omitempty"`
+	Progress      *SpeedProgress `json:"progress,omitempty"`
 }
 
 // SpeedOrigin returns a canonical origin suitable for HTTPS, CORS, and CSP.

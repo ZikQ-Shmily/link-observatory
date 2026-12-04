@@ -45,10 +45,10 @@ func TestSpeedJobsUseBoundRunnerAndSelectedProbe(t *testing.T) {
 	}
 	poll(runner.ID, protocol.SpeedPoll{})
 	poll(probe.ID, protocol.SpeedPoll{})
-	start := func(mode string, want int) *protocol.SpeedJob {
+	start := func(mode string, want int, browserSeconds int) *protocol.SpeedJob {
 		t.Helper()
 		reply := adminTestRequest(t, s, http.MethodPost, "/api/admin/speed/jobs", map[string]any{
-			"mode": mode, "target_id": targetID, "probe_id": probe.ID,
+			"mode": mode, "target_id": targetID, "probe_id": probe.ID, "browser_seconds": browserSeconds,
 			"options": protocol.SpeedOptions{Protocol: "udp", Direction: "both", Seconds: 5, UDPMbps: 20},
 		}, want)
 		var job protocol.SpeedJob
@@ -57,8 +57,8 @@ func TestSpeedJobsUseBoundRunnerAndSelectedProbe(t *testing.T) {
 		}
 		return &job
 	}
-	job := start(protocol.SpeedProbe, http.StatusAccepted)
-	start(protocol.SpeedServer, http.StatusConflict)
+	job := start(protocol.SpeedProbe, http.StatusAccepted, 0)
+	start(protocol.SpeedServer, http.StatusConflict, 0)
 	if poll(probe.ID, protocol.SpeedPoll{}) != nil {
 		t.Fatal("the probe received a test before the server was ready")
 	}
@@ -74,25 +74,43 @@ func TestSpeedJobsUseBoundRunnerAndSelectedProbe(t *testing.T) {
 	if client == nil || client.Role != "client" || client.Options != job.Options || client.Address != "speed.example.com" {
 		t.Fatalf("unexpected client job: %+v", client)
 	}
+	progress := &protocol.SpeedProgress{Direction: "forward", BitsPerSecond: 18e6, ElapsedSeconds: 1}
+	poll(probe.ID, protocol.SpeedPoll{ID: job.ID, Status: protocol.SpeedRunning, Progress: progress})
+	if s.speedTask.Progress == nil || *s.speedTask.Progress != *progress || s.speedTask.Status != protocol.SpeedRunning {
+		t.Fatalf("missing live probe speed: %+v", s.speedTask)
+	}
 	results := []protocol.SpeedResult{
 		{Direction: "forward", BitsPerSecond: 18e6, LostPercent: 4, JitterMS: 0.4},
 		{Direction: "reverse", BitsPerSecond: 19e6, JitterMS: 0.2},
 	}
 	poll(probe.ID, protocol.SpeedPoll{ID: job.ID, Status: protocol.SpeedDone, Results: results})
-	if s.speedTask.Status != protocol.SpeedDone || s.speedTask.Results[0] != results[0] || poll(runner.ID, protocol.SpeedPoll{}) != nil {
+	if s.speedTask.Status != protocol.SpeedDone || s.speedTask.Progress != nil || s.speedTask.Results[0] != results[0] || poll(runner.ID, protocol.SpeedPoll{}) != nil {
 		t.Fatalf("finished job did not release listener: %+v", s.speedTask)
 	}
 
-	browser := start(protocol.SpeedBrowser, http.StatusAccepted)
+	browser := start(protocol.SpeedBrowser, http.StatusAccepted, 20)
 	reply := adminTestRequest(t, s, http.MethodGet, "/api/admin/speed", nil, http.StatusOK)
 	browserListener := poll(runner.ID, protocol.SpeedPoll{})
 	if len(browser.BrowserToken) != 64 || strings.Contains(reply.Body.String(), browser.BrowserToken) ||
-		browserListener == nil || browserListener.BrowserToken != browser.BrowserToken || browserListener.Origin != s.cfg.publicURL {
+		browserListener == nil || browserListener.BrowserToken != browser.BrowserToken || browserListener.Origin != s.cfg.publicURL ||
+		browser.BrowserQuotaMiB != protocol.BrowserLegacyQuotaMiB || browserListener.BrowserQuotaMiB != browser.BrowserQuotaMiB {
 		t.Fatal("browser token was not scoped to the requesting session and bound listener")
 	}
 	adminTestRequest(t, s, http.MethodDelete, "/api/admin/speed/jobs/"+browser.ID, nil, http.StatusNoContent)
 	if poll(runner.ID, protocol.SpeedPoll{}) != nil || s.speedTask.Status != protocol.SpeedStopped {
 		t.Fatal("stopping the task did not revoke its listener")
+	}
+
+	start(protocol.SpeedBrowser, http.StatusBadRequest, 30)
+	for _, panel := range []struct{ seconds, quota int }{{5, 128}, {10, 256}, {20, 512}} {
+		capable := protocol.SpeedPoll{BrowserMaxMiB: protocol.BrowserMaxQuotaMiB}
+		poll(runner.ID, capable)
+		job := start(protocol.SpeedBrowser, http.StatusAccepted, panel.seconds)
+		listener := poll(runner.ID, capable)
+		if job.BrowserQuotaMiB != panel.quota || listener == nil || listener.BrowserQuotaMiB != panel.quota {
+			t.Fatalf("incorrect quota for %d seconds: admin=%+v listener=%+v", panel.seconds, job, listener)
+		}
+		adminTestRequest(t, s, http.MethodDelete, "/api/admin/speed/jobs/"+job.ID, nil, http.StatusNoContent)
 	}
 }
 

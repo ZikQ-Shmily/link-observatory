@@ -38,7 +38,7 @@ printf '%s\n' '{"end":{"sum_received":{"bits_per_second":1000000}}}'
 			results, err := measureIPerf(t.Context(), iperf, protocol.SpeedJob{
 				Address: "127.0.0.1", Port: 5201,
 				Options: protocol.SpeedOptions{Protocol: "tcp", Direction: "both", Seconds: 5},
-			})
+			}, nil)
 			if err == nil || !strings.Contains(err.Error(), test.label) || !strings.Contains(err.Error(), "Connection reset by peer") {
 				t.Fatalf("failure missing direction or cause: %v", err)
 			}
@@ -52,7 +52,12 @@ printf '%s\n' '{"end":{"sum_received":{"bits_per_second":1000000}}}'
 func TestMeasureIPerfRetriesSecondDirectionOnStartupFault(t *testing.T) {
 	iperf := filepath.Join(t.TempDir(), "iperf3")
 	script := `#!/bin/sh
+if [ "$1" = "--help" ]; then
+  printf '%s\n' '-J, --json output in JSON format'
+  exit 0
+fi
 for arg in "$@"; do
+  if [ "$arg" = "--json-stream" ]; then exit 2; fi
   if [ "$arg" = "-R" ] && [ ! -f "$0.retried" ]; then
     touch "$0.retried"
     printf '%s\n' '{"start":{"connected":[]},"intervals":[],"error":"the server is busy running a test. try again later"}'
@@ -68,7 +73,9 @@ printf '%s\n' '{"end":{"sum_received":{"bits_per_second":1000000}}}'
 		Address: "127.0.0.1", Port: 5201,
 		Options: protocol.SpeedOptions{Protocol: "tcp", Direction: "both", Seconds: 5},
 	}
-	results, err := measureIPerf(t.Context(), iperf, job)
+	results, err := measureIPerf(t.Context(), iperf, job, func(protocol.SpeedProgress) {
+		t.Error("legacy iPerf3 should not publish interval progress")
+	})
 	if err != nil || len(results) != 2 || results[0].Direction != "forward" || results[1].Direction != "reverse" {
 		t.Fatalf("second direction did not recover: %+v, %v", results, err)
 	}
@@ -115,7 +122,7 @@ func TestIPerfUsesReceiverForUDP(t *testing.T) {
 }
 
 func TestBrowserSpeedRejectsUnboundRequests(t *testing.T) {
-	speed := &browserSpeed{origin: "https://monitor.example.com", token: "secret", data: []byte("abcd"), active: make(chan struct{}, 1)}
+	speed := &browserSpeed{origin: "https://monitor.example.com", token: "secret", data: []byte("abcd"), active: make(chan struct{}, 1), quota: 256 << 20}
 	check := func(method, path, origin, token string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, protocol.SpeedHTTPPath+path, strings.NewReader("12345"))
@@ -139,6 +146,6 @@ func TestBrowserSpeedRejectsUnboundRequests(t *testing.T) {
 		t.Fatalf("download body mismatch: %s", reply.Body)
 	}
 	check(http.MethodPost, "upload", speed.origin, speed.token, http.StatusNoContent)
-	speed.up = speedByteQuota
+	speed.up = speed.quota
 	check(http.MethodPost, "upload", speed.origin, speed.token, http.StatusTooManyRequests)
 }

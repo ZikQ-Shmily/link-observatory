@@ -27,20 +27,22 @@ func (settings speedSettings) port() int {
 }
 
 type speedAgent struct {
-	seen  time.Time
-	iperf bool
+	seen          time.Time
+	iperf         bool
+	browserMaxMiB int
 }
 
 type speedTask struct {
 	protocol.SpeedJob
-	TargetID  string                 `json:"target_id"`
-	Target    string                 `json:"target_name"`
-	ProbeID   string                 `json:"probe_id,omitempty"`
-	Probe     string                 `json:"probe_name,omitempty"`
-	ExpiresAt time.Time              `json:"expires_at"`
-	Status    string                 `json:"status"`
-	Results   []protocol.SpeedResult `json:"results,omitempty"`
-	Error     string                 `json:"error,omitempty"`
+	TargetID  string                  `json:"target_id"`
+	Target    string                  `json:"target_name"`
+	ProbeID   string                  `json:"probe_id,omitempty"`
+	Probe     string                  `json:"probe_name,omitempty"`
+	ExpiresAt time.Time               `json:"expires_at"`
+	Status    string                  `json:"status"`
+	Results   []protocol.SpeedResult  `json:"results,omitempty"`
+	Progress  *protocol.SpeedProgress `json:"progress,omitempty"`
+	Error     string                  `json:"error,omitempty"`
 	runnerID  string
 }
 
@@ -154,16 +156,28 @@ func (s *server) setSpeed(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) startSpeed(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Mode     string                `json:"mode"`
-		TargetID string                `json:"target_id"`
-		ProbeID  string                `json:"probe_id"`
-		Options  protocol.SpeedOptions `json:"options"`
+		Mode           string                `json:"mode"`
+		TargetID       string                `json:"target_id"`
+		ProbeID        string                `json:"probe_id"`
+		Options        protocol.SpeedOptions `json:"options"`
+		BrowserSeconds int                   `json:"browser_seconds"`
 	}
 	if !decodeJSON(w, r, &input, 4096) {
 		return
 	}
+	var browserQuota int
 	switch input.Mode {
-	case protocol.SpeedBrowser, protocol.SpeedServer:
+	case protocol.SpeedBrowser:
+		input.Options = protocol.SpeedOptions{}
+		if input.BrowserSeconds == 0 {
+			input.BrowserSeconds = 10
+		}
+		browserQuota = protocol.BrowserQuotaForSeconds(input.BrowserSeconds)
+		if browserQuota == 0 {
+			writeError(w, http.StatusBadRequest, "浏览器测速时长须为 5、10 或 20 秒。")
+			return
+		}
+	case protocol.SpeedServer:
 		input.Options = protocol.SpeedOptions{}
 	case protocol.SpeedProbe:
 		if !input.Options.Valid() {
@@ -206,6 +220,7 @@ func (s *server) startSpeed(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		task.Origin, task.BrowserToken = origin, randomHex(32)
+		task.BrowserQuotaMiB = min(browserQuota, protocol.SupportedBrowserQuota(s.speedAgents[target.ReturnRunner].browserMaxMiB))
 	} else if !iperf {
 		writeError(w, http.StatusConflict, "请在当前目标的回程端主机安装 iPerf3。")
 		return
@@ -281,7 +296,8 @@ func (s *server) pollSpeed(w http.ResponseWriter, r *http.Request) {
 			delete(s.speedAgents, id)
 		}
 	}
-	s.speedAgents[node.ID] = speedAgent{seen: now, iperf: input.IPerf}
+	browserMaxMiB := protocol.SupportedBrowserQuota(input.BrowserMaxMiB)
+	s.speedAgents[node.ID] = speedAgent{seen: now, iperf: input.IPerf, browserMaxMiB: browserMaxMiB}
 	s.reconcileSpeed(now)
 	task := &s.speedTask
 	role := ""
@@ -294,6 +310,9 @@ func (s *server) pollSpeed(w http.ResponseWriter, r *http.Request) {
 	if !task.active() || role == "" {
 		writeJSON(w, http.StatusOK, nil)
 		return
+	}
+	if role == "listener" && task.Mode == protocol.SpeedBrowser && task.Status == protocol.SpeedWaiting {
+		task.BrowserQuotaMiB = min(task.BrowserQuotaMiB, browserMaxMiB)
 	}
 	if input.ID == task.ID {
 		task.acceptPoll(role, input)
@@ -319,18 +338,24 @@ func (task *speedTask) acceptPoll(role string, input protocol.SpeedPoll) {
 				task.Results = input.Results
 			}
 		}
-		task.Status = protocol.SpeedFailed
+		task.Status, task.Progress = protocol.SpeedFailed, nil
 		task.Error = input.Error
 		if len(task.Error) > 750 {
 			task.Error = task.Error[:750]
 		}
 	case role == "listener" && input.Status == protocol.SpeedReady && task.Status == protocol.SpeedWaiting:
 		task.Status = protocol.SpeedReady
-	case role == "client" && input.Status == protocol.SpeedRunning && task.Status == protocol.SpeedReady:
+	case role == "client" && input.Status == protocol.SpeedRunning && task.Status != protocol.SpeedWaiting:
 		task.Status = protocol.SpeedRunning
+		progress := input.Progress
+		if progress != nil && (progress.Direction == "forward" || progress.Direction == "reverse") &&
+			(task.Options.Direction == "both" || progress.Direction == task.Options.Direction) &&
+			progress.BitsPerSecond >= 0 && progress.ElapsedSeconds > 0 && progress.ElapsedSeconds <= float64(task.Options.Seconds+5) {
+			task.Progress = progress
+		}
 	case role == "client" && input.Status == protocol.SpeedDone && task.Status != protocol.SpeedWaiting &&
 		validSpeedResults(task.Options.Direction, input.Results, true):
-		task.Status, task.Results = protocol.SpeedDone, input.Results
+		task.Status, task.Results, task.Progress = protocol.SpeedDone, input.Results, nil
 	}
 }
 
