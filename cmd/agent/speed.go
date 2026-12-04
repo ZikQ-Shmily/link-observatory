@@ -38,7 +38,9 @@ func runSpeed(ctx context.Context, state credentials) {
 			poll = *current.report.Load()
 		}
 		poll.IPerf = iperf != ""
+		poll.IPerfMaxStreams = protocol.MaxIPerfStreams
 		poll.BrowserMaxMiB = protocol.BrowserMaxQuotaMiB
+		poll.BrowserMaxStreams = protocol.MaxBrowserStreams
 		var job *protocol.SpeedJob
 		err := manager.request(ctx, http.MethodPost, protocol.SpeedPollPath, poll, &job, true)
 		if err == nil || authFailure(err) {
@@ -220,9 +222,18 @@ func iperfDirection(parent context.Context, iperf string, job protocol.SpeedJob,
 	ctx, cancel := context.WithTimeout(parent, time.Duration(options.Seconds+12)*time.Second)
 	defer cancel()
 	args := []string{"-J", "-c", job.Address, "-p", strconv.Itoa(job.Port), "-t", strconv.Itoa(options.Seconds), "--connect-timeout", "5000"}
+	streams := options.StreamCount()
+	if streams > 1 {
+		args = append(args, "-P", strconv.Itoa(streams))
+	}
 	udp := options.Protocol == "udp"
 	if udp {
-		args = append(args, "-u", "-b", strconv.Itoa(options.UDPMbps)+"M")
+		bitrate := strconv.Itoa(options.UDPMbps) + "M"
+		if streams > 1 {
+			// iPerf3 applies the bitrate to each stream.
+			bitrate = strconv.Itoa(options.UDPMbps * 1_000_000 / streams)
+		}
+		args = append(args, "-u", "-b", bitrate)
 	}
 	if direction == "reverse" {
 		args = append(args, "-R")

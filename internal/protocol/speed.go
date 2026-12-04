@@ -9,13 +9,16 @@ import (
 )
 
 const (
-	SpeedPollPath  = "/api/agent/speed"
-	SpeedHTTPPath  = "/link-speed/"
-	SpeedHTTPPort  = 8765
-	SpeedIPerfPort = 5201
-	MaxUDPMbps     = 1000
+	SpeedPollPath     = "/api/agent/speed"
+	SpeedHTTPPath     = "/link-speed/"
+	SpeedHTTPPort     = 8765
+	SpeedIPerfPort    = 5201
+	MaxUDPMbps        = 1000
+	MaxIPerfStreams   = 8
+	MaxBrowserStreams = 4
 
 	BrowserRequestMiB     = 32
+	BrowserLegacyStreams  = 2
 	BrowserLegacyQuotaMiB = 128
 	BrowserMaxQuotaMiB    = 512
 
@@ -37,6 +40,7 @@ type SpeedOptions struct {
 	Direction string `json:"direction"`
 	Seconds   int    `json:"seconds"`
 	UDPMbps   int    `json:"udp_mbps,omitempty"`
+	Streams   int    `json:"streams,omitempty"`
 }
 
 func ValidSpeedPort(port int) bool {
@@ -61,8 +65,17 @@ func SupportedBrowserQuota(quotaMiB int) int {
 	return min(BrowserMaxQuotaMiB, max(BrowserLegacyQuotaMiB, quotaMiB))
 }
 
+func ValidBrowserStreams(streams int) bool {
+	return streams == 0 || streams == 1 || streams == 2 || streams == MaxBrowserStreams
+}
+
+func (options SpeedOptions) StreamCount() int {
+	return max(1, options.Streams)
+}
+
 func (options SpeedOptions) Valid() bool {
-	return (options.Seconds == 5 || options.Seconds == 10 || options.Seconds == 20) &&
+	return (ValidBrowserStreams(options.Streams) || options.Streams == MaxIPerfStreams) &&
+		(options.Seconds == 5 || options.Seconds == 10 || options.Seconds == 20) &&
 		(options.Direction == "forward" || options.Direction == "reverse" || options.Direction == "both") &&
 		((options.Protocol == "tcp" && options.UDPMbps == 0) ||
 			(options.Protocol == "udp" && options.UDPMbps >= 1 && options.UDPMbps <= MaxUDPMbps))
@@ -78,6 +91,7 @@ type SpeedJob struct {
 	Options         SpeedOptions `json:"options,omitzero"`
 	BrowserToken    string       `json:"browser_token,omitempty"`
 	BrowserQuotaMiB int          `json:"browser_quota_mib,omitempty"`
+	BrowserStreams  int          `json:"browser_streams,omitempty"`
 	Origin          string       `json:"origin,omitempty"`
 }
 
@@ -95,13 +109,15 @@ type SpeedProgress struct {
 }
 
 type SpeedPoll struct {
-	IPerf         bool           `json:"iperf"`
-	BrowserMaxMiB int            `json:"browser_max_mib,omitempty"`
-	ID            string         `json:"id,omitempty"`
-	Status        string         `json:"status,omitempty"`
-	Results       []SpeedResult  `json:"results,omitempty"`
-	Error         string         `json:"error,omitempty"`
-	Progress      *SpeedProgress `json:"progress,omitempty"`
+	IPerf             bool           `json:"iperf"`
+	BrowserMaxMiB     int            `json:"browser_max_mib,omitempty"`
+	BrowserMaxStreams int            `json:"browser_max_streams,omitempty"`
+	IPerfMaxStreams   int            `json:"iperf_max_streams,omitempty"`
+	ID                string         `json:"id,omitempty"`
+	Status            string         `json:"status,omitempty"`
+	Results           []SpeedResult  `json:"results,omitempty"`
+	Error             string         `json:"error,omitempty"`
+	Progress          *SpeedProgress `json:"progress,omitempty"`
 }
 
 // SpeedOrigin returns a canonical origin suitable for HTTPS, CORS, and CSP.

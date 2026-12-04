@@ -1,13 +1,11 @@
 "use strict";
 
 const speedModes = [["browser", "浏览器测速"], ["probe", "探针 iPerf3"], ["server", "iPerf3 服务端"]];
+const speedParallelCounts = [1, 2, 4, 8];
 const mebibyte = 1024 * 1024;
-const browserRequestBytes = 32 * mebibyte;
-const browserWarmupBytes = 16 * mebibyte;
-const browserWarmupMS = 3000;
 const speedUI = {
   mode: "browser", target: history.state?.speedTarget ?? "", probe: "", transport: "tcp", direction: "both", seconds: "10", rate: "20",
-  browserSeconds: "10",
+  browserSeconds: "10", browserStreams: "1", iperfStreams: "1",
   data: null, browser: null, browserResult: null, browserStatus: "", pending: false, loading: false,
   revision: 0, error: ""
 };
@@ -35,9 +33,11 @@ function renderSpeed() {
         <div class="speed-fields">
           <label>测速服务器<select name="target" required></select></label>
           <label data-speed-browser>每方向采样时长<select name="browserSeconds"><option value="5">5 秒</option><option value="10">10 秒</option><option value="20">20 秒</option></select></label>
+          <label data-speed-browser>并行请求数<select name="browserStreams"></select></label>
           <label data-speed-probe>发起探针<select name="probe"></select></label>
           <label data-speed-iperf>传输协议<select name="transport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
-          <label data-speed-udp>UDP 目标码率（Mbps）<input type="number" name="rate" min="1" max="1000" step="1" required></label>
+          <label data-speed-iperf>并行数据流<select name="iperfStreams"></select></label>
+          <label data-speed-udp>UDP 总目标码率（Mbps）<input type="number" name="rate" min="1" max="1000" step="1" required></label>
           <label data-speed-probe>测速方向<select name="direction"><option value="both">双向依次测试</option><option value="forward">探针 → 服务器</option><option value="reverse">服务器 → 探针</option></select></label>
           <label data-speed-probe>每方向时长<select name="seconds"><option value="5">5 秒</option><option value="10">10 秒</option><option value="20">20 秒</option></select></label>
         </div>
@@ -112,6 +112,10 @@ function updateSpeedPage() {
   }
   const target = targets.find(item => item.id === targetID);
   const probe = probes.find(item => item.id === probeID);
+  const streamOptions = max => speedParallelCounts.filter(count => count <= max).map(count => [String(count), String(count) + " 路"]);
+  speedUI.browserStreams = fillSpeedSelect(form.elements.browserStreams, streamOptions(target?.browser_max_streams ?? 1), speedUI.browserStreams, "");
+  speedUI.iperfStreams = fillSpeedSelect(form.elements.iperfStreams,
+    streamOptions(mode === "probe" ? probe?.iperf_max_streams ?? 1 : 8), speedUI.iperfStreams, "");
   for (const [name, value] of Object.entries({ transport, direction, seconds, browserSeconds, rate })) {
     if (form.elements[name].value !== value) form.elements[name].value = value;
   }
@@ -119,9 +123,14 @@ function updateSpeedPage() {
   for (const label of page.querySelectorAll("[data-speed-probe]")) {
     label.hidden = label.firstElementChild.disabled = mode !== "probe";
   }
-  field("[data-speed-browser]").hidden = mode !== "browser";
-  form.elements.browserSeconds.disabled = mode !== "browser" || Boolean(active || pending);
-  field("[data-speed-iperf]").hidden = form.elements.transport.disabled = mode === "browser";
+  for (const label of page.querySelectorAll("[data-speed-browser]")) {
+    label.hidden = mode !== "browser";
+    label.firstElementChild.disabled = mode !== "browser" || Boolean(active || pending);
+  }
+  for (const label of page.querySelectorAll("[data-speed-iperf]")) {
+    label.hidden = mode === "browser";
+    label.firstElementChild.disabled = mode === "browser" || mode === "probe" && Boolean(active || pending);
+  }
   field("[data-speed-udp]").hidden = form.elements.rate.disabled = mode === "browser" || transport !== "udp";
   field("[data-speed-source]").textContent = mode === "probe" ? probe?.name ?? "—" : mode === "server" ? "本机 iPerf3" : "当前浏览器";
   field("[data-speed-source-meta]").textContent = mode === "probe" ? [probe?.location, probe?.isp].filter(Boolean).join(" · ") : "";
@@ -145,7 +154,7 @@ function updateSpeedPage() {
   field("[data-speed-help]").textContent = unavailable || hint;
   field("[data-speed-error]").textContent = speedUI.error;
   const submit = field('[type="submit"]');
-  submit.disabled = pending || Boolean(active || unavailable);
+  submit.disabled = pending || Boolean(active || speedUI.browser || unavailable);
   submit.textContent = mode === "server" ? "启动 iPerf3 服务" : "开始测速";
   field("[data-speed-stop]").hidden = !active;
   field("[data-speed-stop]").disabled = pending;
@@ -153,13 +162,14 @@ function updateSpeedPage() {
 }
 
 function updateSpeedResults(page, task) {
-  const { mode, browserResult, browserStatus, transport, rate } = speedUI;
+  const { mode, browserResult, browserStatus, transport, rate, iperfStreams } = speedUI;
   const matches = task?.mode === mode;
   const active = speedsActive(task);
   const statusLabels = { waiting: "正在启动服务", ready: "服务已就绪", running: "测速中", done: "测速完成",
     failed: "测速失败", stopped: "已停止", expired: "已到期" };
   const stateLabel = task?.status === "failed" && task.results?.length ? "部分测速失败" : statusLabels[task?.status];
-  const taskLabel = task ? [task.target_name, task.probe_name, stateLabel].filter(Boolean).join(" · ") : "";
+  const probeStreams = task?.mode === "probe" ? (task.options?.streams || 1) + " 路" : "";
+  const taskLabel = task ? [task.target_name, task.probe_name, probeStreams, stateLabel].filter(Boolean).join(" · ") : "";
   const status = mode === "browser" && browserStatus ? browserStatus : matches || active ? taskLabel : "";
   const statusNode = page.querySelector("[data-speed-status]");
   if (statusNode.textContent !== status) statusNode.textContent = status;
@@ -192,8 +202,11 @@ function updateSpeedResults(page, task) {
     result = '<dl class="speed-metrics">' + item("forward", "探针 → 服务器") + item("reverse", "服务器 → 探针") + "</dl>";
   } else if (matches && task.status === "ready") {
     const validRate = /^\d+$/.test(rate) && Number(rate) >= 1 && Number(rate) <= 1000;
-    const udp = transport === "udp" ? " -u -b " + Number(rate) + "M" : "";
-    const command = "iperf3 -c " + task.address + " -p " + task.port + " -t 10" + udp;
+    const streams = Number(iperfStreams);
+    const parallel = streams > 1 ? " -P " + streams : "";
+    const bitrate = streams > 1 ? Math.floor(Number(rate) * 1000000 / streams) : Number(rate) + "M";
+    const udp = transport === "udp" ? " -u -b " + bitrate : "";
+    const command = "iperf3 -c " + task.address + " -p " + task.port + " -t 10" + parallel + udp;
     const row = (label, cmd) => '<div class="speed-command"><label>' + label + '<input readonly aria-label="' + label + '命令" value="' +
       escape(cmd) + '"></label><button type="button" class="action" data-speed-copy>复制命令</button></div>';
     result = transport === "udp" && !validRate ? '<p class="subtle">请输入 1–1000 Mbps 的 UDP 目标码率。</p>' :
@@ -202,6 +215,9 @@ function updateSpeedResults(page, task) {
     result = '<p class="subtle">iPerf3 服务就绪后显示命令。</p>';
   }
   if (matches && task.error) result += '<p class="form-message">' + escape(task.error) + "</p>";
+  if (mode === "browser" && browserResult?.error && !task?.error) {
+    result += '<p class="form-message">' + escape(browserResult.error) + "</p>";
+  }
   const panel = page.querySelector("[data-speed-results]");
   if (panel.dataset.rendered !== result) {
     panel.dataset.rendered = result;
@@ -237,8 +253,8 @@ async function loadSpeed() {
 }
 
 async function startSpeed() {
-  const { target, probe, mode, transport, direction, seconds, browserSeconds, rate, data } = speedUI;
-  if (speedUI.pending || speedsActive(data?.task)) return;
+  const { target, probe, mode, transport, direction, seconds, browserSeconds, browserStreams, iperfStreams, rate, data } = speedUI;
+  if (speedUI.pending || speedUI.browser || speedsActive(data?.task)) return;
   const destination = data?.targets.find(item => item.id === target);
   if (!destination) return;
   speedUI.pending = true;
@@ -251,10 +267,16 @@ async function startSpeed() {
   updateSpeedPage();
   try {
     const request = { mode, target_id: target };
-    if (mode === "browser") request.browser_seconds = Number(browserSeconds);
+    if (mode === "browser") {
+      request.browser_seconds = Number(browserSeconds);
+      request.browser_streams = Number(browserStreams);
+    }
     if (mode === "probe") {
       request.probe_id = probe;
-      request.options = { protocol: transport, direction, seconds: Number(seconds), udp_mbps: transport === "udp" ? Number(rate) : 0 };
+      request.options = {
+        protocol: transport, direction, seconds: Number(seconds), streams: Number(iperfStreams),
+        udp_mbps: transport === "udp" ? Number(rate) : 0
+      };
     }
     const task = await api("speed/jobs", "POST", request);
     const token = task.browser_token;
@@ -337,84 +359,82 @@ async function copySpeedCommand(button) {
   }
 }
 
-async function measureBrowserTransfer(send, durationMS, quota, startMeasurement, onSpeed) {
-  const minBlock = 64 * 1024;
-  let block = minBlock;
-  async function collect(duration, budget, update) {
-    const started = performance.now();
-    let bytes = 0;
-    let elapsed = 0;
-    let lastUpdate = 0;
-    let lastBytes = 0;
-    while (elapsed < duration && bytes < budget) {
-      const size = Math.min(block, budget - bytes);
-      const requestStart = performance.now();
-      await send(size);
-      const requestMS = Math.max(1, performance.now() - requestStart);
-      bytes += size;
-      elapsed = performance.now() - started;
-      if (update && elapsed - lastUpdate >= 800 && elapsed < duration && bytes < budget) {
-        update({ bytes, elapsed, bitsPerSecond: (bytes - lastBytes) * 8000 / (elapsed - lastUpdate), live: true });
-        lastUpdate = elapsed;
-        lastBytes = bytes;
-      }
-      // Aim for roughly one second per request and ramp up gradually after a fast response.
-      block = Math.min(browserRequestBytes, size * 8, Math.max(minBlock, Math.floor(size * 1000 / requestMS)));
-    }
-    return { bytes, elapsed };
-  }
-  const warmup = await collect(browserWarmupMS, browserWarmupBytes);
-  startMeasurement();
-  const budget = quota - warmup.bytes;
-  const sample = await collect(durationMS, budget, onSpeed);
-  return {
-    ...sample, bitsPerSecond: sample.bytes * 8000 / Math.max(sample.elapsed, 1),
-    limited: sample.bytes === budget && sample.elapsed < durationMS
-  };
-}
+const temporarySpeedStatuses = new Set([408, 429, 500, 502, 503, 504]);
+const retryableSpeedError = message => Object.assign(new Error(message), { retryable: true });
 
 async function runBrowserSpeed(task, origin, token, seconds) {
   const controller = new AbortController();
   speedUI.browser = controller;
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(105000)]);
+  let streams;
   const note = text => {
     if (speedUI.browser !== controller) return;
-    speedUI.browserStatus = task.target_name + " · " + text;
+    speedUI.browserStatus = [task.target_name, streams && streams + " 路", text].filter(Boolean).join(" · ");
     updateSpeedPage();
   };
-  const request = async (path, options = {}) => {
-    const response = await fetch(origin + "/link-speed/" + path, {
-      ...options, headers: { ...options.headers, Authorization: "Bearer " + token },
-      signal, cache: "no-store", credentials: "omit", redirect: "error"
-    });
-    if (!response.ok) throw new Error("测速端点返回 HTTP " + response.status);
-    return response;
+  const request = async (path, options = {}, parent = signal, consume) => {
+    const deadline = AbortSignal.timeout(path === "ping" ? 5000 : 15000);
+    const requestSignal = AbortSignal.any([parent, deadline]);
+    try {
+      const response = await fetch(origin + "/link-speed/" + path, {
+        ...options, headers: { ...options.headers, Authorization: "Bearer " + token },
+        signal: requestSignal, cache: "no-store", credentials: "omit", redirect: "error"
+      });
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        const message = "测速端点返回 HTTP " + response.status;
+        if (temporarySpeedStatuses.has(response.status)) throw retryableSpeedError(message);
+        throw new Error(message);
+      }
+      if (consume) await consume(response);
+    } catch (error) {
+      parent.throwIfAborted();
+      if (deadline.aborted) throw retryableSpeedError("测速请求超时");
+      if (error instanceof TypeError || error.name === "NetworkError") {
+        throw retryableSpeedError("HTTPS 请求中断，请检查测速域名、证书或反向代理");
+      }
+      throw error;
+    }
   };
+  const ping = () => retrySpeedControl(() => request("ping"), signal);
   try {
     note("正在启动服务");
     let quota;
+    const readySignal = AbortSignal.any([signal, AbortSignal.timeout(25000)]);
     for (;;) {
-      signal.throwIfAborted();
-      const status = (await api("speed", "GET", undefined, signal)).task;
+      readySignal.throwIfAborted();
+      const readStatus = async () => {
+        const deadline = AbortSignal.timeout(4000);
+        try {
+          return await api("speed", "GET", undefined, AbortSignal.any([readySignal, deadline]));
+        } catch (error) {
+          readySignal.throwIfAborted();
+          if (deadline.aborted || error instanceof TypeError || temporarySpeedStatuses.has(error.status)) {
+            throw retryableSpeedError("管理端暂时无法返回测速状态");
+          }
+          throw error;
+        }
+      };
+      const { value: { task: status } } = await retrySpeedControl(readStatus, readySignal);
       if (status?.id !== task.id || !speedsActive(status)) throw new Error(status?.error || "浏览器测速服务已结束");
       if (status.status === "ready") {
         quota = (status.browser_quota_mib ?? 128) * mebibyte;
+        streams = status.browser_streams ?? 1;
         break;
       }
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await waitForBrowserTransfer(700, readySignal);
     }
     note("测量 HTTP 往返");
-    await request("ping");
+    await ping();
     const timings = [];
     for (let i = 0; i < 3; i++) {
       const before = performance.now();
-      await request("ping");
-      timings.push(performance.now() - before);
+      // A retried ping is useful for recovering the connection, but includes its wait.
+      if (!(await ping()).retried) timings.push(performance.now() - before);
     }
-    const result = { latency: timings.sort((a, b) => a - b)[1] };
+    const result = { latency: timings.sort((a, b) => a - b)[Math.floor(timings.length / 2)] };
     if (speedUI.browser === controller) speedUI.browserResult = result;
-    const download = async size => {
-      const response = await request("download", { headers: { "X-Speed-Bytes": String(size) } });
+    const download = (size, parent) => request("download", { headers: { "X-Speed-Bytes": String(size) } }, parent, async response => {
       let received = 0;
       const reader = response.body.getReader();
       try {
@@ -426,26 +446,34 @@ async function runBrowserSpeed(task, origin, token, seconds) {
       } finally {
         reader.releaseLock();
       }
-      if (received !== size) throw new Error("收到的下载数据不完整");
-    };
+      if (received !== size) throw retryableSpeedError("收到的下载数据不完整");
+    });
+    const failures = [];
     const measure = async (direction, label, send) => {
       note("正在预热" + label);
-      result[direction] = await measureBrowserTransfer(send, seconds * 1000, quota,
-        () => note("正在测量" + label), sample => {
-          result[direction] = sample;
-          updateSpeedPage();
-        });
+      try {
+        result[direction] = await measureBrowserTransfer(send, seconds * 1000, quota,
+          () => note("正在测量" + label), sample => {
+            result[direction] = sample;
+            updateSpeedPage();
+          }, streams, signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        delete result[direction];
+        failures.push(label + "失败 · " + error.message);
+      }
     };
     await measure("down", "下载", download);
 
     const chunk = crypto.getRandomValues(new Uint8Array(32768));
     const payload = new Uint8Array(browserRequestBytes);
     for (let i = 0; i < payload.length; i += chunk.length) payload.set(chunk, i);
-    const upload = size => request("upload", {
+    const upload = (size, parent) => request("upload", {
       method: "POST", body: payload.subarray(0, size), headers: { "Content-Type": "application/octet-stream" }
-    });
+    }, parent);
     await measure("up", "上传", upload);
-    note("测速完成");
+    result.error = failures.join("\n");
+    note(failures.length === 0 ? "测速完成" : failures.length === 1 ? "部分测速失败" : "测速失败");
   } catch (error) {
     if (speedUI.browser === controller) {
       const result = speedUI.browserResult;
@@ -453,14 +481,24 @@ async function runBrowserSpeed(task, origin, token, seconds) {
       if (result?.up?.live) delete result.up;
     }
     note(controller.signal.aborted ? "已停止" :
-      error.name === "TimeoutError" ? "测速超时" :
-        error instanceof TypeError ? "无法连接 HTTPS 测速端点，请检查地址和反向代理" : error.message);
+      error.name === "TimeoutError" ? streams ? "测速超时" : "等待回程端启动超时" : error.message);
   } finally {
     if (speedUI.browser === controller) {
       speedUI.browser = null;
-      try { await api("speed/jobs/" + encodeURIComponent(task.id), "DELETE"); } catch {}
+      try { await api("speed/jobs/" + encodeURIComponent(task.id), "DELETE", undefined, AbortSignal.timeout(5000)); } catch {}
       if (state.signedIn && state.view === "speed") await loadSpeed();
     }
+  }
+}
+
+async function retrySpeedControl(send, signal) {
+  try {
+    return { value: await send(), retried: false };
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!error.retryable) throw error;
+    await waitForBrowserTransfer(450, signal);
+    return { value: await send(), retried: true };
   }
 }
 

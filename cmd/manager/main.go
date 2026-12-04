@@ -182,7 +182,7 @@ func (s *server) routes() http.Handler {
 	}
 	mux := http.NewServeMux()
 	files := http.FileServer(http.FS(assets))
-	for _, path := range []string{"/styles.css", "/app.js", "/speed.js", "/logo.svg", "/icon.svg"} {
+	for _, path := range []string{"/styles.css", "/app.js", "/speed.js", "/speed-transfer.js", "/logo.svg", "/icon.svg"} {
 		mux.Handle("GET "+path, files)
 	}
 	mux.Handle("GET /{$}", files)

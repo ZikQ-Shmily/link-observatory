@@ -27,9 +27,11 @@ func (settings speedSettings) port() int {
 }
 
 type speedAgent struct {
-	seen          time.Time
-	iperf         bool
-	browserMaxMiB int
+	seen           time.Time
+	iperf          bool
+	browserMaxMiB  int
+	browserStreams int
+	iperfStreams   int
 }
 
 type speedTask struct {
@@ -52,19 +54,21 @@ func (task speedTask) active() bool {
 
 type speedTargetView struct {
 	protocol.Target
-	BrowserOrigin string `json:"browser_origin,omitempty"`
-	IPerfPort     int    `json:"iperf_port"`
-	Runner        string `json:"runner"`
-	IPerf         bool   `json:"iperf"`
+	BrowserOrigin  string `json:"browser_origin,omitempty"`
+	IPerfPort      int    `json:"iperf_port"`
+	Runner         string `json:"runner"`
+	IPerf          bool   `json:"iperf"`
+	BrowserStreams int    `json:"browser_max_streams"`
 }
 
 type speedProbeView struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Location string `json:"location"`
-	ISP      string `json:"isp"`
-	Live     bool   `json:"live"`
-	IPerf    bool   `json:"iperf"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Location     string `json:"location"`
+	ISP          string `json:"isp"`
+	Live         bool   `json:"live"`
+	IPerf        bool   `json:"iperf"`
+	IPerfStreams int    `json:"iperf_max_streams"`
 }
 
 type speedView struct {
@@ -97,11 +101,12 @@ func (s *server) getSpeed(w http.ResponseWriter, _ *http.Request) {
 		view.Targets = append(view.Targets, speedTargetView{
 			Target: target.Target, Runner: runner, IPerf: iperf,
 			BrowserOrigin: target.Speed.BrowserOrigin, IPerfPort: target.Speed.port(),
+			BrowserStreams: s.browserStreamLimit(target.ReturnRunner),
 		})
 	}
 	for _, node := range s.state.Nodes {
 		live, iperf := s.speedAvailability(node.ID, now)
-		view.Probes = append(view.Probes, speedProbeView{ID: node.ID, Name: node.Name, Location: node.Location, ISP: node.ISP, Live: live, IPerf: iperf})
+		view.Probes = append(view.Probes, speedProbeView{ID: node.ID, Name: node.Name, Location: node.Location, ISP: node.ISP, Live: live, IPerf: iperf, IPerfStreams: s.iperfStreamLimit(node.ID)})
 	}
 	rank := orderPositions(s.state.TargetOrder)
 	slices.SortFunc(view.Targets, func(a, b speedTargetView) int {
@@ -112,6 +117,17 @@ func (s *server) getSpeed(w http.ResponseWriter, _ *http.Request) {
 		return cmp.Or(cmp.Compare(rank[a.ID], rank[b.ID]), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 	})
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *server) browserStreamLimit(id string) int {
+	if s.speedAgents[id].browserStreams >= protocol.MaxBrowserStreams {
+		return protocol.MaxBrowserStreams
+	}
+	return protocol.BrowserLegacyStreams
+}
+
+func (s *server) iperfStreamLimit(id string) int {
+	return min(protocol.MaxIPerfStreams, max(1, s.speedAgents[id].iperfStreams))
 }
 
 func (s *server) setSpeed(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +177,7 @@ func (s *server) startSpeed(w http.ResponseWriter, r *http.Request) {
 		ProbeID        string                `json:"probe_id"`
 		Options        protocol.SpeedOptions `json:"options"`
 		BrowserSeconds int                   `json:"browser_seconds"`
+		BrowserStreams int                   `json:"browser_streams"`
 	}
 	if !decodeJSON(w, r, &input, 4096) {
 		return
@@ -169,6 +186,10 @@ func (s *server) startSpeed(w http.ResponseWriter, r *http.Request) {
 	switch input.Mode {
 	case protocol.SpeedBrowser:
 		input.Options = protocol.SpeedOptions{}
+		if !protocol.ValidBrowserStreams(input.BrowserStreams) {
+			writeError(w, http.StatusBadRequest, "浏览器测速并行数须为 1、2 或 4。")
+			return
+		}
 		if input.BrowserSeconds == 0 {
 			input.BrowserSeconds = 10
 		}
@@ -221,6 +242,7 @@ func (s *server) startSpeed(w http.ResponseWriter, r *http.Request) {
 		}
 		task.Origin, task.BrowserToken = origin, randomHex(32)
 		task.BrowserQuotaMiB = min(browserQuota, protocol.SupportedBrowserQuota(s.speedAgents[target.ReturnRunner].browserMaxMiB))
+		task.BrowserStreams = min(max(1, input.BrowserStreams), s.browserStreamLimit(target.ReturnRunner))
 	} else if !iperf {
 		writeError(w, http.StatusConflict, "请在当前目标的回程端主机安装 iPerf3。")
 		return
@@ -230,6 +252,10 @@ func (s *server) startSpeed(w http.ResponseWriter, r *http.Request) {
 		_, probeIPerf := s.speedAvailability(probe.ID, now)
 		if !exists || !probeIPerf {
 			writeError(w, http.StatusConflict, "请选择已在线且安装 iPerf3 的新版探针。")
+			return
+		}
+		if input.Options.StreamCount() > s.iperfStreamLimit(probe.ID) {
+			writeError(w, http.StatusConflict, "请升级发起探针后再使用所选并行数。")
 			return
 		}
 		task.ProbeID, task.Probe = probe.ID, probe.Name
@@ -297,7 +323,10 @@ func (s *server) pollSpeed(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	browserMaxMiB := protocol.SupportedBrowserQuota(input.BrowserMaxMiB)
-	s.speedAgents[node.ID] = speedAgent{seen: now, iperf: input.IPerf, browserMaxMiB: browserMaxMiB}
+	s.speedAgents[node.ID] = speedAgent{
+		seen: now, iperf: input.IPerf, browserMaxMiB: browserMaxMiB,
+		browserStreams: input.BrowserMaxStreams, iperfStreams: input.IPerfMaxStreams,
+	}
 	s.reconcileSpeed(now)
 	task := &s.speedTask
 	role := ""
@@ -313,6 +342,7 @@ func (s *server) pollSpeed(w http.ResponseWriter, r *http.Request) {
 	}
 	if role == "listener" && task.Mode == protocol.SpeedBrowser && task.Status == protocol.SpeedWaiting {
 		task.BrowserQuotaMiB = min(task.BrowserQuotaMiB, browserMaxMiB)
+		task.BrowserStreams = min(task.BrowserStreams, s.browserStreamLimit(node.ID))
 	}
 	if input.ID == task.ID {
 		task.acceptPoll(role, input)

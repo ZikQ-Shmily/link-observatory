@@ -35,7 +35,7 @@ func (run *speedRun) serveBrowser(ctx context.Context) error {
 	defer listener.Close()
 	test := &browserSpeed{
 		origin: run.job.Origin, token: run.job.BrowserToken,
-		data: make([]byte, 32<<10), active: make(chan struct{}, 2),
+		data: make([]byte, 32<<10), active: make(chan struct{}, min(protocol.MaxBrowserStreams, max(1, run.job.BrowserStreams))),
 		quota: protocol.SupportedBrowserQuota(run.job.BrowserQuotaMiB) << 20,
 	}
 	rand.Read(test.data)

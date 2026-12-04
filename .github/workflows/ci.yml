@@ -23,6 +23,7 @@ jobs:
           bash -n cmd/manager/install_bootstrap.sh
           node --check cmd/manager/web/app.js
           node --check cmd/manager/web/speed.js
+          node --check cmd/manager/web/speed-transfer.js
           node --test cmd/manager/webtest/speed.test.js
           go vet ./...
           go test ./...
