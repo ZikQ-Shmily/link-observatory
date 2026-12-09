@@ -524,6 +524,7 @@ function events() {
     table("异常事件", ["目标", "状态", "判定", "受影响运营商", "开始", "结束"], rows, "event-table");
 }
 function render() {
+  if (state.view !== "speed") closeSpeedLive();
   nav.hidden = accountActions.hidden = !state.signedIn;
   if (!state.signedIn) {
     if (dialog.open) dialog.close();

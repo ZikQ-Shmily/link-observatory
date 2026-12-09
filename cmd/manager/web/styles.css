@@ -486,6 +486,7 @@ body { margin: 0; background: #fdfdfd; }
 #ip-monitor-console .speed-actions { display: flex; gap: 8px; margin-top: 14px; }
 #ip-monitor-console .speed-results header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 #ip-monitor-console .speed-results .form-message { white-space: pre-line; }
+#ip-monitor-console [data-speed-server-results] { margin-bottom: 12px; }
 #ip-monitor-console .speed-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }
 #ip-monitor-console .speed-metrics > div { padding: 12px 14px; background: var(--surface-soft); border-radius: 8px; }
 #ip-monitor-console .speed-metrics dt { color: var(--muted); }

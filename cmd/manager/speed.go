@@ -36,16 +36,17 @@ type speedAgent struct {
 
 type speedTask struct {
 	protocol.SpeedJob
-	TargetID  string                  `json:"target_id"`
-	Target    string                  `json:"target_name"`
-	ProbeID   string                  `json:"probe_id,omitempty"`
-	Probe     string                  `json:"probe_name,omitempty"`
-	ExpiresAt time.Time               `json:"expires_at"`
-	Status    string                  `json:"status"`
-	Results   []protocol.SpeedResult  `json:"results,omitempty"`
-	Progress  *protocol.SpeedProgress `json:"progress,omitempty"`
-	Error     string                  `json:"error,omitempty"`
-	runnerID  string
+	TargetID     string                  `json:"target_id"`
+	Target       string                  `json:"target_name"`
+	ProbeID      string                  `json:"probe_id,omitempty"`
+	Probe        string                  `json:"probe_name,omitempty"`
+	ExpiresAt    time.Time               `json:"expires_at"`
+	Status       string                  `json:"status"`
+	Results      []protocol.SpeedResult  `json:"results,omitempty"`
+	Progress     *protocol.SpeedProgress `json:"progress,omitempty"`
+	ServerReport *speedServerView        `json:"server_report,omitempty"`
+	Error        string                  `json:"error,omitempty"`
+	runnerID     string
 }
 
 func (task speedTask) active() bool {
@@ -373,8 +374,13 @@ func (task *speedTask) acceptPoll(role string, input protocol.SpeedPoll) {
 		if len(task.Error) > 750 {
 			task.Error = task.Error[:750]
 		}
-	case role == "listener" && input.Status == protocol.SpeedReady && task.Status == protocol.SpeedWaiting:
-		task.Status = protocol.SpeedReady
+	case role == "listener" && input.Status == protocol.SpeedReady:
+		if task.Status == protocol.SpeedWaiting {
+			task.Status = protocol.SpeedReady
+		}
+		if task.Mode == protocol.SpeedServer {
+			task.updateSpeedServerReport(input.ServerReport)
+		}
 	case role == "client" && input.Status == protocol.SpeedRunning && task.Status != protocol.SpeedWaiting:
 		task.Status = protocol.SpeedRunning
 		progress := input.Progress
@@ -412,6 +418,13 @@ func (s *server) speedCSP() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sources := []string{"'self'"}
+	if origin, valid := protocol.SpeedOrigin(s.cfg.publicURL); valid {
+		if strings.HasPrefix(origin, "https://") {
+			sources = append(sources, "wss://"+strings.TrimPrefix(origin, "https://")+speedLivePath)
+		} else {
+			sources = append(sources, "ws://"+strings.TrimPrefix(origin, "http://")+speedLivePath)
+		}
+	}
 	seen := make(map[string]bool)
 	for _, target := range s.state.Targets {
 		origin, valid := protocol.SpeedOrigin(target.Speed.BrowserOrigin)

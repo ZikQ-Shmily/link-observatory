@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os/exec"
 	"strconv"
@@ -17,10 +18,11 @@ import (
 )
 
 type speedRun struct {
-	job    protocol.SpeedJob
-	cancel context.CancelFunc
-	done   chan struct{}
-	report atomic.Pointer[protocol.SpeedPoll]
+	job          protocol.SpeedJob
+	cancel       context.CancelFunc
+	done         chan struct{}
+	report       atomic.Pointer[protocol.SpeedPoll]
+	serverReport atomic.Pointer[protocol.SpeedServerReport]
 }
 
 func runSpeed(ctx context.Context, state credentials) {
@@ -36,6 +38,7 @@ func runSpeed(ctx context.Context, state credentials) {
 		var poll protocol.SpeedPoll
 		if current != nil {
 			poll = *current.report.Load()
+			poll.ServerReport = current.serverReport.Load()
 		}
 		poll.IPerf = iperf != ""
 		poll.IPerfMaxStreams = protocol.MaxIPerfStreams
@@ -55,6 +58,9 @@ func runSpeed(ctx context.Context, state credentials) {
 		interval := 8 * time.Second
 		if current != nil {
 			interval = 2 * time.Second
+			if current.job.Mode == protocol.SpeedServer {
+				interval = time.Second
+			}
 		}
 		timer := time.NewTimer(interval)
 		select {
@@ -150,19 +156,40 @@ func (output *speedOutput) Write(data []byte) (int, error) {
 func (run *speedRun) serveIPerf(ctx context.Context, iperf string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := speedCommand(ctx, iperf, "-s", "-p", strconv.Itoa(run.job.Port), "--forceflush")
+	port := strconv.Itoa(run.job.Port)
+	args := []string{"-s", "-p", port, "--forceflush"}
+	streaming := run.job.Mode == protocol.SpeedServer && supportsIPerfStreaming(ctx, iperf)
+	if streaming {
+		// JSON mode omits the listening banner. Check that the port is free before
+		// using a loopback connection to confirm that the child has bound it.
+		listener, err := net.Listen("tcp", ":"+port)
+		if err != nil {
+			return fmt.Errorf("无法绑定 iPerf3 端口：%w", err)
+		}
+		_ = listener.Close()
+		args = append(args, "--json-stream")
+	}
+	cmd := speedCommand(ctx, iperf, args...)
 	ready := make(chan struct{})
+	var listening <-chan struct{} = ready
 	stderr := &speedOutput{limit: 1024}
 	cmd.Stdout, cmd.Stderr = &speedOutput{limit: 2048, ready: ready}, stderr
+	if streaming {
+		run.serverReport.Store(&protocol.SpeedServerReport{})
+		cmd.Stdout = &iperfServerOutput{publish: func(report protocol.SpeedServerReport) { run.serverReport.Store(&report) }}
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("无法启动 iPerf3 服务端：%w", err)
+	}
+	if streaming {
+		listening = iperfListening(ctx, port)
 	}
 	exit := make(chan error, 1)
 	go func() { exit <- cmd.Wait() }()
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	select {
-	case <-ready:
+	case <-listening:
 		run.set(protocol.SpeedReady, nil, nil)
 	case <-ctx.Done():
 		<-exit
@@ -176,6 +203,30 @@ func (run *speedRun) serveIPerf(ctx context.Context, iperf string) error {
 	}
 	err := <-exit
 	return iperfError("iPerf3 服务端已退出", stderr.buffer.String(), err)
+}
+
+func iperfListening(ctx context.Context, port string) <-chan struct{} {
+	ready := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(50 * time.Millisecond)
+		defer tick.Stop()
+		dialer := net.Dialer{Timeout: 200 * time.Millisecond}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				for _, host := range []string{"127.0.0.1", "::1"} {
+					if conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, port)); err == nil {
+						_ = conn.Close()
+						close(ready)
+						return
+					}
+				}
+			}
+		}
+	}()
+	return ready
 }
 
 func measureIPerf(ctx context.Context, iperf string, job protocol.SpeedJob, progress func(protocol.SpeedProgress)) ([]protocol.SpeedResult, error) {
@@ -300,6 +351,11 @@ type iperfStreamOutput struct {
 	summary   iperfFinal
 }
 
+type iperfStreamEvent struct {
+	Kind string          `json:"event"`
+	Data json.RawMessage `json:"data"`
+}
+
 func (stream *iperfStreamOutput) Write(data []byte) (int, error) {
 	_, _ = stream.output.Write(data)
 	buffer := stream.output.buffer.Bytes()
@@ -316,10 +372,7 @@ func (stream *iperfStreamOutput) Write(data []byte) (int, error) {
 }
 
 func (stream *iperfStreamOutput) readEvent(line []byte) {
-	var event struct {
-		Kind string          `json:"event"`
-		Data json.RawMessage `json:"data"`
-	}
+	var event iperfStreamEvent
 	if json.Unmarshal(line, &event) != nil {
 		return
 	}

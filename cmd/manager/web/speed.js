@@ -7,15 +7,64 @@ const speedUI = {
   mode: "browser", target: history.state?.speedTarget ?? "", probe: "", transport: "tcp", direction: "both", seconds: "10", rate: "20",
   browserSeconds: "10", browserStreams: "1", iperfStreams: "1",
   data: null, browser: null, browserResult: null, browserStatus: "", pending: false, loading: false,
-  revision: 0, error: ""
+  revision: 0, error: "", liveSocket: null, liveJob: "", liveRetryAt: 0
 };
 const speedsActive = task => task && ["waiting", "ready", "running"].includes(task.status);
 
 function resetSpeed() {
+  closeSpeedLive();
   speedUI.browser?.abort();
   speedUI.browser = speedUI.browserResult = speedUI.data = null;
   speedUI.error = speedUI.browserStatus = "";
   speedUI.revision++;
+}
+
+function closeSpeedLive() {
+  const socket = speedUI.liveSocket;
+  speedUI.liveSocket = null;
+  speedUI.liveJob = "";
+  speedUI.liveRetryAt = 0;
+  socket?.close();
+}
+
+function syncSpeedLive(task) {
+  const id = speedUI.mode === "server" && speedsActive(task) && task.mode === "server" && !document.hidden ? task.id : "";
+  if (speedUI.liveJob !== id) {
+    closeSpeedLive();
+    speedUI.liveJob = id;
+  }
+  if (!id || speedUI.liveSocket || Date.now() < speedUI.liveRetryAt || typeof WebSocket !== "function") return;
+  const url = new URL("/api/admin/speed/live", location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("id", id);
+  let socket;
+  try {
+    socket = new WebSocket(url);
+  } catch {
+    speedUI.liveRetryAt = Date.now() + 6000;
+    return;
+  }
+  speedUI.liveSocket = socket;
+  socket.addEventListener("message", event => {
+    const current = speedUI.data?.task;
+    if (socket !== speedUI.liveSocket || current?.id !== id) return;
+    let report;
+    try {
+      report = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (report?.sequence > (current.server_report?.sequence ?? 0)) {
+      current.server_report = report;
+      updateSpeedPage();
+    }
+  });
+  socket.addEventListener("close", () => {
+    if (socket === speedUI.liveSocket) {
+      speedUI.liveSocket = null;
+      speedUI.liveRetryAt = Date.now() + 6000;
+    }
+  });
 }
 
 function renderSpeed() {
@@ -47,6 +96,7 @@ function renderSpeed() {
       </form>
       <section class="surface speed-results" aria-labelledby="speed-results-heading">
         <header><h2 id="speed-results-heading">测速结果</h2><div class="subtle"><span role="status" data-speed-status></span><span data-speed-countdown></span></div></header>
+        <div data-speed-server-results hidden></div>
         <div data-speed-results></div><p class="subtle" role="status" data-speed-copy-status></p>
       </section>
     </section>`;
@@ -100,6 +150,7 @@ function updateSpeedPage() {
   const form = field("[data-speed-form]");
   const { mode, data, pending, transport, direction, seconds, browserSeconds, rate } = speedUI;
   const task = data?.task;
+  syncSpeedLive(task);
   const active = speedsActive(task);
   const targets = data?.targets ?? [];
   const probes = data?.probes ?? [];
@@ -149,7 +200,7 @@ function updateSpeedPage() {
   else if (mode === "probe" && !probe?.live) unavailable = "请选择已升级并在线的探针。";
   else if (mode === "probe" && !probe.iperf) unavailable = "请在选中的探针主机安装 iPerf3。";
   const hint = mode === "browser" ? "上传和下载分别先预热，再开始计时。达到流量上限时会提前结束。" :
-    mode === "server" ? "服务最多运行 5 分钟。测速结果显示在本机终端。" :
+    mode === "server" ? "服务最多运行 5 分钟。复制命令到本机终端执行。" :
     transport === "udp" ? "UDP 测试同时使用该端口的 TCP 控制连接。" : "";
   field("[data-speed-help]").textContent = unavailable || hint;
   field("[data-speed-error]").textContent = speedUI.error;
@@ -167,13 +218,15 @@ function updateSpeedResults(page, task) {
   const active = speedsActive(task);
   const statusLabels = { waiting: "正在启动服务", ready: "服务已就绪", running: "测速中", done: "测速完成",
     failed: "测速失败", stopped: "已停止", expired: "已到期" };
-  const stateLabel = task?.status === "failed" && task.results?.length ? "部分测速失败" : statusLabels[task?.status];
+  const report = task?.server_report;
+  const serverRunning = active && [report?.forward, report?.reverse].some(sample => sample?.status === "running");
+  const stateLabel = serverRunning ? statusLabels.running :
+    task?.status === "failed" && task.results?.length ? "部分测速失败" : statusLabels[task?.status];
   const probeStreams = task?.mode === "probe" ? (task.options?.streams || 1) + " 路" : "";
   const taskLabel = task ? [task.target_name, task.probe_name, probeStreams, stateLabel].filter(Boolean).join(" · ") : "";
   const status = mode === "browser" && browserStatus ? browserStatus : matches || active ? taskLabel : "";
   const statusNode = page.querySelector("[data-speed-status]");
   if (statusNode.textContent !== status) statusNode.textContent = status;
-  page.querySelector("#speed-results-heading").textContent = mode === "server" ? "本机测速命令" : "测速结果";
   const metric = (label, value, unit, detail = "") => '<div><dt>' + label + '</dt><dd>' + value +
     ' <small>' + unit + '</small></dd>' + detail + "</div>";
   const mbps = value => Number.isFinite(value) ? (value / 1e6).toFixed(1) : "—";
@@ -218,6 +271,32 @@ function updateSpeedResults(page, task) {
   if (mode === "browser" && browserResult?.error && !task?.error) {
     result += '<p class="form-message">' + escape(browserResult.error) + "</p>";
   }
+  const serverPanel = page.querySelector("[data-speed-server-results]");
+  serverPanel.hidden = mode !== "server";
+  if (mode === "server") {
+    const item = (label, sample, perspective) => {
+      if (!sample) return metric(label, "—", "Mbps");
+      const done = sample.status === "done";
+      const live = sample.status === "running" && active;
+      const sampled = done || live && sample.elapsed_seconds > 0;
+      const detail = live ? (sampled ? "实时 · 已采样 " + sample.elapsed_seconds.toFixed(1) + " 秒" : "等待首个样本") :
+        done ? "平均" : "本次测速中断";
+      return metric(label, sampled ? mbps(sample.bits_per_second) : "—", "Mbps", '<p class="subtle">' +
+        escape(sample.protocol.toUpperCase()) + " · " + perspective + " · " + detail + "</p>");
+    };
+    let hint = "";
+    if (matches && task.status === "ready") {
+      if (!report) hint = "实时速率需要新版回程端和支持 --json-stream 的 iPerf3。";
+      else if (!report.forward && !report.reverse) hint = "等待本机发起测速。";
+    }
+    const html = '<dl class="speed-metrics">' + item("本机 → 服务器", report?.forward, "服务端接收") +
+      item("服务器 → 本机", report?.reverse, "服务端发送") + "</dl>" +
+      (hint ? '<p class="subtle">' + hint + "</p>" : "");
+    if (serverPanel.dataset.rendered !== html) {
+      serverPanel.dataset.rendered = html;
+      serverPanel.innerHTML = html;
+    }
+  }
   const panel = page.querySelector("[data-speed-results]");
   if (panel.dataset.rendered !== result) {
     panel.dataset.rendered = result;
@@ -240,6 +319,10 @@ async function loadSpeed() {
     const data = await api("speed");
     if (revision === speedUI.revision && state.signedIn) {
       if (!speedUI.data) speedUI.error = "";
+      const previous = speedUI.data?.task;
+      if (data.task?.id === previous?.id && previous?.server_report?.sequence > (data.task?.server_report?.sequence ?? 0)) {
+        data.task.server_report = previous.server_report;
+      }
       speedUI.data = data;
     }
   } catch (error) {
@@ -505,3 +588,9 @@ async function retrySpeedControl(send, signal) {
 window.setInterval(() => {
   if (state.signedIn && state.view === "speed" && !document.hidden) void loadSpeed();
 }, 2000);
+
+window.addEventListener("pagehide", closeSpeedLive);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) closeSpeedLive();
+  else if (state.signedIn && state.view === "speed") void loadSpeed();
+});

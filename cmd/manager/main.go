@@ -196,6 +196,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/password", s.protectAdmin(s.changePassword, &s.adminGate))
 	mux.HandleFunc("GET /api/admin/state", s.admin(s.adminState))
 	mux.HandleFunc("GET /api/admin/speed", s.admin(s.getSpeed))
+	mux.HandleFunc("GET "+speedLivePath, s.speedLive)
 	mux.HandleFunc("PUT /api/admin/targets/{id}/speed", s.admin(s.setSpeed))
 	mux.HandleFunc("POST /api/admin/speed/jobs", s.admin(s.startSpeed))
 	mux.HandleFunc("DELETE /api/admin/speed/jobs/{id}", s.admin(s.stopSpeed))
