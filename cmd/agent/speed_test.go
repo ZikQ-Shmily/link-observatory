@@ -2,12 +2,15 @@ package main
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"link-observatory/internal/protocol"
 )
@@ -60,11 +63,12 @@ for arg in "$@"; do
   if [ "$arg" = "--json-stream" ]; then exit 2; fi
   if [ "$arg" = "-R" ] && [ ! -f "$0.retried" ]; then
     touch "$0.retried"
-    printf '%s\n' '{"start":{"connected":[]},"intervals":[],"error":"the server is busy running a test. try again later"}'
+    printf '%s\n' 'iperf3: error - the server is busy running a test. try again later' >&2
     exit 1
   fi
 done
-printf '%s\n' '{"end":{"sum_received":{"bits_per_second":1000000}}}'
+printf '%s\n' '[  5]   0.00-1.00 sec  125 KBytes  1024 Kbits/sec' \
+  '[  5]   0.00-5.00 sec  610 KBytes  999 Kbits/sec receiver'
 `
 	if err := os.WriteFile(iperf, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -73,11 +77,15 @@ printf '%s\n' '{"end":{"sum_received":{"bits_per_second":1000000}}}'
 		Address: "127.0.0.1", Port: 5201,
 		Options: protocol.SpeedOptions{Protocol: "tcp", Direction: "both", Seconds: 5},
 	}
-	results, err := measureIPerf(t.Context(), iperf, job, func(protocol.SpeedProgress) {
-		t.Error("legacy iPerf3 should not publish interval progress")
+	var samples []protocol.SpeedProgress
+	results, err := measureIPerf(t.Context(), iperf, job, func(sample protocol.SpeedProgress) {
+		samples = append(samples, sample)
 	})
 	if err != nil || len(results) != 2 || results[0].Direction != "forward" || results[1].Direction != "reverse" {
 		t.Fatalf("second direction did not recover: %+v, %v", results, err)
+	}
+	if len(samples) != len(results) || samples[0].Direction != "forward" || samples[1].Direction != "reverse" {
+		t.Fatalf("both directions should publish interval progress: %+v", samples)
 	}
 }
 
@@ -148,4 +156,44 @@ func TestBrowserSpeedRejectsUnboundRequests(t *testing.T) {
 	check(http.MethodPost, "upload", speed.origin, speed.token, http.StatusNoContent)
 	speed.up = speed.quota
 	check(http.MethodPost, "upload", speed.origin, speed.token, http.StatusTooManyRequests)
+}
+
+func TestBrowserSpeedReportsOnlyMeasuredUploadBytesAsTheyArrive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var received atomic.Int64
+		speed := &browserSpeed{token: "secret", active: make(chan struct{}, 1), quota: 1024, uploadBytes: &received}
+		warmup := httptest.NewRequest(http.MethodPost, protocol.SpeedHTTPPath+"upload", strings.NewReader("warmup"))
+		warmup.Header.Set("Authorization", "Bearer "+speed.token)
+		warmupReply := httptest.NewRecorder()
+		speed.ServeHTTP(warmupReply, warmup)
+		if warmupReply.Code != http.StatusNoContent || received.Load() != 0 {
+			t.Fatal("warmup should succeed without adding measured bytes")
+		}
+
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		upload := httptest.NewRequest(http.MethodPost, protocol.SpeedHTTPPath+"upload?measure=1", reader)
+		upload.ContentLength = 6
+		upload.Header.Set("Authorization", "Bearer "+speed.token)
+		reply, done := httptest.NewRecorder(), make(chan struct{})
+		go func() {
+			defer close(done)
+			speed.ServeHTTP(reply, upload)
+		}()
+		if _, err := io.WriteString(writer, "abc"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if received.Load() != 3 {
+			t.Fatalf("expected 3 bytes while the request is open, got %d", received.Load())
+		}
+		if _, err := io.WriteString(writer, "def"); err != nil {
+			t.Fatal(err)
+		}
+		_ = writer.Close()
+		<-done
+		if reply.Code != http.StatusNoContent || received.Load() != 6 {
+			t.Fatalf("unexpected upload result: status %d, bytes %d", reply.Code, received.Load())
+		}
+	})
 }

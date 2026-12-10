@@ -23,6 +23,7 @@ type speedRun struct {
 	done         chan struct{}
 	report       atomic.Pointer[protocol.SpeedPoll]
 	serverReport atomic.Pointer[protocol.SpeedServerReport]
+	uploadBytes  atomic.Int64
 }
 
 func runSpeed(ctx context.Context, state credentials) {
@@ -39,6 +40,7 @@ func runSpeed(ctx context.Context, state credentials) {
 		if current != nil {
 			poll = *current.report.Load()
 			poll.ServerReport = current.serverReport.Load()
+			poll.BrowserUploadBytes = current.uploadBytes.Load()
 		}
 		poll.IPerf = iperf != ""
 		poll.IPerfMaxStreams = protocol.MaxIPerfStreams
@@ -57,9 +59,9 @@ func runSpeed(ctx context.Context, state credentials) {
 		}
 		interval := 8 * time.Second
 		if current != nil {
-			interval = 2 * time.Second
-			if current.job.Mode == protocol.SpeedServer {
-				interval = time.Second
+			interval = time.Second
+			if current.job.Mode == protocol.SpeedProbe && current.job.Role == "listener" {
+				interval = 2 * time.Second
 			}
 		}
 		timer := time.NewTimer(interval)
@@ -234,16 +236,14 @@ func measureIPerf(ctx context.Context, iperf string, job protocol.SpeedJob, prog
 	if job.Options.Direction == "both" {
 		directions = []string{"forward", "reverse"}
 	}
-	if progress != nil && !supportsIPerfStreaming(ctx, iperf) {
-		progress = nil
-	}
+	jsonStream := progress != nil && supportsIPerfStreaming(ctx, iperf)
 	results := make([]protocol.SpeedResult, 0, len(directions))
 	var failures []error
 	for _, direction := range directions {
 		if ctx.Err() != nil {
 			return results, ctx.Err()
 		}
-		result, err := iperfDirection(ctx, iperf, job, direction, len(results) > 0, progress)
+		result, err := iperfDirection(ctx, iperf, job, direction, len(results) > 0, jsonStream, progress)
 		if err != nil {
 			label := "探针 → 服务器"
 			if direction == "reverse" {
@@ -268,11 +268,15 @@ func supportsIPerfStreaming(parent context.Context, iperf string) bool {
 
 type iperfStartupError struct{ error }
 
-func iperfDirection(parent context.Context, iperf string, job protocol.SpeedJob, direction string, retryHandoff bool, progress func(protocol.SpeedProgress)) (protocol.SpeedResult, error) {
+func iperfDirection(parent context.Context, iperf string, job protocol.SpeedJob, direction string, retryHandoff, jsonStream bool, progress func(protocol.SpeedProgress)) (protocol.SpeedResult, error) {
 	options := job.Options
 	ctx, cancel := context.WithTimeout(parent, time.Duration(options.Seconds+12)*time.Second)
 	defer cancel()
-	args := []string{"-J", "-c", job.Address, "-p", strconv.Itoa(job.Port), "-t", strconv.Itoa(options.Seconds), "--connect-timeout", "5000"}
+	var args []string
+	if jsonStream || progress == nil {
+		args = append(args, "-J")
+	}
+	args = append(args, "-c", job.Address, "-p", strconv.Itoa(job.Port), "-t", strconv.Itoa(options.Seconds), "--connect-timeout", "5000")
 	streams := options.StreamCount()
 	if streams > 1 {
 		args = append(args, "-P", strconv.Itoa(streams))
@@ -289,10 +293,16 @@ func iperfDirection(parent context.Context, iperf string, job protocol.SpeedJob,
 	if direction == "reverse" {
 		args = append(args, "-R")
 	}
-	if progress != nil {
+	var textStreams int
+	switch {
+	case jsonStream:
 		args = append(args, "--json-stream", "--forceflush")
+	case progress != nil:
+		// Older iPerf3 versions flush interval output in text mode.
+		args = append(args, "-f", "k", "--forceflush")
+		textStreams = streams
 	}
-	result, err := runIPerfClient(ctx, iperf, direction, udp, args, progress)
+	result, err := runIPerfClient(ctx, iperf, direction, udp, args, textStreams, progress)
 	var startup *iperfStartupError
 	if !retryHandoff || !errors.As(err, &startup) {
 		return result, err
@@ -304,26 +314,38 @@ func iperfDirection(parent context.Context, iperf string, job protocol.SpeedJob,
 	case <-ctx.Done():
 		return result, ctx.Err()
 	case <-timer.C:
-		return runIPerfClient(ctx, iperf, direction, udp, args, progress)
+		return runIPerfClient(ctx, iperf, direction, udp, args, textStreams, progress)
 	}
 }
 
-func runIPerfClient(ctx context.Context, iperf, direction string, udp bool, args []string, progress func(protocol.SpeedProgress)) (protocol.SpeedResult, error) {
+func runIPerfClient(ctx context.Context, iperf, direction string, udp bool, args []string, textStreams int, progress func(protocol.SpeedProgress)) (protocol.SpeedResult, error) {
 	cmd := speedCommand(ctx, iperf, args...)
 	stdout, stderr := &speedOutput{limit: 256 << 10}, &speedOutput{limit: 1024}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	var stream *iperfStreamOutput
 	if progress != nil {
-		stream = &iperfStreamOutput{output: stdout, direction: direction, progress: progress}
+		stream = &iperfStreamOutput{output: stdout, direction: direction, progress: progress, textStreams: textStreams}
 		cmd.Stdout = stream
+	}
+	if textStreams > 0 {
+		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 	}
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return protocol.SpeedResult{}, errors.New("iPerf3 测速超时。")
 	}
-	if stream != nil && (stream.active || stream.ended || stream.message != "") {
-		startup := !stream.active && stream.ended && stream.summary.Received == nil && stream.summary.UDP == nil
-		return stream.summary.result(direction, udp, stream.message, err, startup)
+	if stream != nil {
+		if textStreams > 0 {
+			var message string
+			if err != nil {
+				message = stderr.buffer.String()
+			}
+			return stream.summary.result(direction, udp, message, err, !stream.active)
+		}
+		if stream.active || stream.ended || stream.message != "" {
+			startup := !stream.active && stream.ended && stream.summary.Received == nil && stream.summary.UDP == nil
+			return stream.summary.result(direction, udp, stream.message, err, startup)
+		}
 	}
 	return decodeIPerf(stdout.buffer.Bytes(), direction, udp, stderr.buffer.String(), err)
 }
@@ -340,15 +362,16 @@ type iperfFinal struct {
 }
 
 type iperfStreamOutput struct {
-	output    *speedOutput
-	direction string
-	progress  func(protocol.SpeedProgress)
-	offset    int
-	elapsed   float64
-	active    bool
-	ended     bool
-	message   string
-	summary   iperfFinal
+	output      *speedOutput
+	direction   string
+	progress    func(protocol.SpeedProgress)
+	textStreams int
+	offset      int
+	elapsed     float64
+	active      bool
+	ended       bool
+	message     string
+	summary     iperfFinal
 }
 
 type iperfStreamEvent struct {
@@ -365,7 +388,11 @@ func (stream *iperfStreamOutput) Write(data []byte) (int, error) {
 		if newline < 0 {
 			break
 		}
-		stream.readEvent(remaining[:newline])
+		if stream.textStreams > 0 {
+			stream.readTextLine(string(remaining[:newline]))
+		} else {
+			stream.readEvent(remaining[:newline])
+		}
 		stream.offset += newline + 1
 	}
 	return len(data), nil
@@ -387,17 +414,20 @@ func (stream *iperfStreamOutput) readEvent(line []byte) {
 				BitsPerSecond *float64 `json:"bits_per_second"`
 			} `json:"sum"`
 		}
-		if json.Unmarshal(event.Data, &interval) == nil && interval.Sum.End > stream.elapsed &&
-			interval.Sum.BitsPerSecond != nil && *interval.Sum.BitsPerSecond >= 0 {
-			stream.elapsed = interval.Sum.End
-			stream.progress(protocol.SpeedProgress{
-				Direction: stream.direction, ElapsedSeconds: stream.elapsed, BitsPerSecond: *interval.Sum.BitsPerSecond,
-			})
+		if json.Unmarshal(event.Data, &interval) == nil && interval.Sum.BitsPerSecond != nil {
+			stream.reportInterval(interval.Sum.End, *interval.Sum.BitsPerSecond)
 		}
 	case "error":
 		_ = json.Unmarshal(event.Data, &stream.message)
 	case "end":
 		stream.ended = len(event.Data) > 0 && event.Data[0] == '{' && json.Unmarshal(event.Data, &stream.summary) == nil
+	}
+}
+
+func (stream *iperfStreamOutput) reportInterval(elapsed, rate float64) {
+	if elapsed > stream.elapsed && rate >= 0 {
+		stream.elapsed = elapsed
+		stream.progress(protocol.SpeedProgress{Direction: stream.direction, ElapsedSeconds: elapsed, BitsPerSecond: rate})
 	}
 }
 

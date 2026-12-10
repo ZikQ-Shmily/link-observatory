@@ -7,6 +7,7 @@ const browserMinBlockBytes = 64 * 1024;
 const browserRequestSpacingMS = 125;
 const browserRetryDelayMS = 500;
 const browserMaxConsecutiveRetries = 2;
+const browserSampleMS = 1000;
 
 function waitForBrowserTransfer(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -23,7 +24,7 @@ function waitForBrowserTransfer(ms, signal) {
   });
 }
 
-async function measureBrowserTransfer(send, durationMS, quota, startMeasurement, onSpeed, streams = 1, signal) {
+async function measureBrowserTransfer(send, durationMS, quota, startMeasurement, onSpeed, streams = 1, signal, readUploadBytes) {
   const streamCount = streams === 2 || streams === 4 ? streams : 1;
   const blocks = Array(streamCount).fill(browserMinBlockBytes);
   let nextRequestAt = 0;
@@ -34,9 +35,26 @@ async function measureBrowserTransfer(send, durationMS, quota, startMeasurement,
     phaseSignal.throwIfAborted();
     const started = performance.now();
     const deadline = started + duration;
-    let attempted = 0, bytes = 0;
+    let attempted = 0, bytes = 0, transferred = 0;
     let lastTransferAt = started, lastUpdate = 0, lastBytes = 0;
     let lastError;
+    let sampleTimer;
+
+    function sampleSpeed() {
+      if (phaseSignal.aborted) return;
+      try {
+        const current = Math.max(transferred, readUploadBytes?.() ?? 0);
+        if (current > lastBytes) {
+          const elapsed = performance.now() - started;
+          update({ bytes: current, elapsed, bitsPerSecond: (current - lastBytes) * 8000 / (elapsed - lastUpdate), live: true });
+          lastUpdate = elapsed;
+          lastBytes = current;
+        }
+        sampleTimer = setTimeout(sampleSpeed, browserSampleMS);
+      } catch (error) {
+        stop.abort(error);
+      }
+    }
 
     async function worker(index) {
       let retries = 0;
@@ -53,8 +71,16 @@ async function measureBrowserTransfer(send, durationMS, quota, startMeasurement,
           // The server may have already reserved bytes for an interrupted request.
           attempted += size;
           nextRequestAt = now + browserRequestSpacingMS;
+          let reported = 0;
+          const reportBytes = loaded => {
+            const received = Math.min(size, loaded);
+            if (received > reported) {
+              transferred += received - reported;
+              reported = received;
+            }
+          };
           try {
-            await send(size, phaseSignal);
+            await send(size, phaseSignal, update ? reportBytes : undefined);
           } catch (error) {
             phaseSignal.throwIfAborted();
             if (error?.retryable !== true || retries === browserMaxConsecutiveRetries) throw error;
@@ -72,19 +98,19 @@ async function measureBrowserTransfer(send, durationMS, quota, startMeasurement,
             size * (retries ? 1 : 8), Math.floor(size * 1000 / requestMS)));
           retries = 0;
           bytes += size;
-          const elapsed = lastTransferAt - started;
-          if (update && elapsed - lastUpdate >= 800 && elapsed < duration && bytes < budget) {
-            update({ bytes, elapsed, bitsPerSecond: (bytes - lastBytes) * 8000 / (elapsed - lastUpdate), live: true });
-            lastUpdate = elapsed;
-            lastBytes = bytes;
-          }
+          if (update) reportBytes(size);
         }
       } catch (error) {
         stop.abort(error);
       }
     }
 
-    await Promise.all(blocks.map((_, index) => worker(index)));
+    if (update) sampleTimer = setTimeout(sampleSpeed, browserSampleMS);
+    try {
+      await Promise.all(blocks.map((_, index) => worker(index)));
+    } finally {
+      clearTimeout(sampleTimer);
+    }
     phaseSignal.throwIfAborted();
     const elapsed = (attempted === budget ? lastTransferAt : performance.now()) - started;
     return { attempted, bytes, elapsed, lastError };

@@ -91,8 +91,22 @@ func TestSpeedJobsUseBoundRunnerAndSelectedProbe(t *testing.T) {
 	}
 
 	browser := start(protocol.SpeedBrowser, http.StatusAccepted, 20, 4)
-	reply := adminTestRequest(t, s, http.MethodGet, "/api/admin/speed", nil, http.StatusOK)
 	browserListener := poll(runner.ID, protocol.SpeedPoll{})
+	report := protocol.SpeedPoll{ID: browser.ID, Status: protocol.SpeedReady, BrowserUploadBytes: 300}
+	poll(other.ID, report)
+	if s.speedTask.BrowserUploadBytes != 0 {
+		t.Fatal("another node supplied upload progress")
+	}
+	poll(runner.ID, report)
+	report.BrowserUploadBytes = 100
+	poll(runner.ID, report)
+	report.BrowserUploadBytes = int64(browser.BrowserQuotaMiB)<<20 + 1
+	poll(runner.ID, report)
+	reply := adminTestRequest(t, s, http.MethodGet, "/api/admin/speed", nil, http.StatusOK)
+	var browserView speedView
+	if err := json.Unmarshal(reply.Body.Bytes(), &browserView); err != nil || browserView.Task == nil || browserView.Task.BrowserUploadBytes != 300 {
+		t.Fatalf("did not retain the latest valid upload count: %s, %v", reply.Body, err)
+	}
 	if len(browser.BrowserToken) != 64 || strings.Contains(reply.Body.String(), browser.BrowserToken) ||
 		browserListener == nil || browserListener.BrowserToken != browser.BrowserToken || browserListener.Origin != s.cfg.publicURL ||
 		browser.BrowserQuotaMiB != protocol.BrowserLegacyQuotaMiB || browserListener.BrowserQuotaMiB != browser.BrowserQuotaMiB ||

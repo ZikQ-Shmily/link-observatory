@@ -517,7 +517,7 @@ async function runBrowserSpeed(task, origin, token, seconds) {
     }
     const result = { latency: timings.sort((a, b) => a - b)[Math.floor(timings.length / 2)] };
     if (speedUI.browser === controller) speedUI.browserResult = result;
-    const download = (size, parent) => request("download", { headers: { "X-Speed-Bytes": String(size) } }, parent, async response => {
+    const download = (size, parent, reportBytes) => request("download", { headers: { "X-Speed-Bytes": String(size) } }, parent, async response => {
       let received = 0;
       const reader = response.body.getReader();
       try {
@@ -525,6 +525,7 @@ async function runBrowserSpeed(task, origin, token, seconds) {
           const part = await reader.read();
           if (part.done) break;
           received += part.value.byteLength;
+          reportBytes?.(received);
         }
       } finally {
         reader.releaseLock();
@@ -532,14 +533,14 @@ async function runBrowserSpeed(task, origin, token, seconds) {
       if (received !== size) throw retryableSpeedError("收到的下载数据不完整");
     });
     const failures = [];
-    const measure = async (direction, label, send) => {
+    const measure = async (direction, label, send, readUploadBytes) => {
       note("正在预热" + label);
       try {
         result[direction] = await measureBrowserTransfer(send, seconds * 1000, quota,
           () => note("正在测量" + label), sample => {
             result[direction] = sample;
             updateSpeedPage();
-          }, streams, signal);
+          }, streams, signal, readUploadBytes);
       } catch (error) {
         signal.throwIfAborted();
         delete result[direction];
@@ -551,10 +552,13 @@ async function runBrowserSpeed(task, origin, token, seconds) {
     const chunk = crypto.getRandomValues(new Uint8Array(32768));
     const payload = new Uint8Array(browserRequestBytes);
     for (let i = 0; i < payload.length; i += chunk.length) payload.set(chunk, i);
-    const upload = (size, parent) => request("upload", {
+    const upload = (size, parent, reportBytes) => request(reportBytes ? "upload?measure=1" : "upload", {
       method: "POST", body: payload.subarray(0, size), headers: { "Content-Type": "application/octet-stream" }
     }, parent);
-    await measure("up", "上传", upload);
+    await measure("up", "上传", upload, () => {
+      const current = speedUI.data?.task;
+      return current?.id === task.id ? current.browser_upload_bytes : 0;
+    });
     result.error = failures.join("\n");
     note(failures.length === 0 ? "测速完成" : failures.length === 1 ? "部分测速失败" : "测速失败");
   } catch (error) {
@@ -585,9 +589,16 @@ async function retrySpeedControl(send, signal) {
   }
 }
 
-window.setInterval(() => {
-  if (state.signedIn && state.view === "speed" && !document.hidden) void loadSpeed();
-}, 2000);
+function scheduleSpeedPoll() {
+  const task = speedUI.data?.task;
+  const interval = speedsActive(task) && task.mode !== "server" ? 1000 : 2000;
+  window.setTimeout(() => {
+    if (state.signedIn && state.view === "speed" && !document.hidden) void loadSpeed();
+    scheduleSpeedPoll();
+  }, interval);
+}
+
+scheduleSpeedPoll();
 
 window.addEventListener("pagehide", closeSpeedLive);
 document.addEventListener("visibilitychange", () => {

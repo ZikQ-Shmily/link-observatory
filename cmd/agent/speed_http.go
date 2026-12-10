@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"link-observatory/internal/protocol"
@@ -25,6 +26,7 @@ type browserSpeed struct {
 	mu              sync.Mutex
 	pings, down, up int
 	quota           int
+	uploadBytes     *atomic.Int64
 }
 
 func (run *speedRun) serveBrowser(ctx context.Context) error {
@@ -36,7 +38,8 @@ func (run *speedRun) serveBrowser(ctx context.Context) error {
 	test := &browserSpeed{
 		origin: run.job.Origin, token: run.job.BrowserToken,
 		data: make([]byte, 32<<10), active: make(chan struct{}, min(protocol.MaxBrowserStreams, max(1, run.job.BrowserStreams))),
-		quota: protocol.SupportedBrowserQuota(run.job.BrowserQuotaMiB) << 20,
+		quota:       protocol.SupportedBrowserQuota(run.job.BrowserQuotaMiB) << 20,
+		uploadBytes: &run.uploadBytes,
 	}
 	rand.Read(test.data)
 	server := &http.Server{
@@ -140,13 +143,24 @@ func (test *browserSpeed) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "upload quota reached", http.StatusTooManyRequests)
 			return
 		}
-		n, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, maxSpeedBody))
+		destination := io.Discard
+		if test.uploadBytes != nil && r.URL.Query().Get("measure") == "1" {
+			destination = speedUploadWriter{test.uploadBytes}
+		}
+		n, err := io.Copy(destination, http.MaxBytesReader(w, r.Body, maxSpeedBody))
 		if err != nil || n != r.ContentLength {
 			http.Error(w, "incomplete upload", http.StatusBadRequest)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+type speedUploadWriter struct{ bytes *atomic.Int64 }
+
+func (writer speedUploadWriter) Write(data []byte) (int, error) {
+	writer.bytes.Add(int64(len(data)))
+	return len(data), nil
 }
 
 func (test *browserSpeed) reserve(used *int, bytes int) bool {

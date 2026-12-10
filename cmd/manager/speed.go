@@ -36,17 +36,18 @@ type speedAgent struct {
 
 type speedTask struct {
 	protocol.SpeedJob
-	TargetID     string                  `json:"target_id"`
-	Target       string                  `json:"target_name"`
-	ProbeID      string                  `json:"probe_id,omitempty"`
-	Probe        string                  `json:"probe_name,omitempty"`
-	ExpiresAt    time.Time               `json:"expires_at"`
-	Status       string                  `json:"status"`
-	Results      []protocol.SpeedResult  `json:"results,omitempty"`
-	Progress     *protocol.SpeedProgress `json:"progress,omitempty"`
-	ServerReport *speedServerView        `json:"server_report,omitempty"`
-	Error        string                  `json:"error,omitempty"`
-	runnerID     string
+	TargetID           string                  `json:"target_id"`
+	Target             string                  `json:"target_name"`
+	ProbeID            string                  `json:"probe_id,omitempty"`
+	Probe              string                  `json:"probe_name,omitempty"`
+	ExpiresAt          time.Time               `json:"expires_at"`
+	Status             string                  `json:"status"`
+	Results            []protocol.SpeedResult  `json:"results,omitempty"`
+	Progress           *protocol.SpeedProgress `json:"progress,omitempty"`
+	ServerReport       *speedServerView        `json:"server_report,omitempty"`
+	BrowserUploadBytes int64                   `json:"browser_upload_bytes,omitempty"`
+	Error              string                  `json:"error,omitempty"`
+	runnerID           string
 }
 
 func (task speedTask) active() bool {
@@ -378,8 +379,13 @@ func (task *speedTask) acceptPoll(role string, input protocol.SpeedPoll) {
 		if task.Status == protocol.SpeedWaiting {
 			task.Status = protocol.SpeedReady
 		}
-		if task.Mode == protocol.SpeedServer {
+		switch task.Mode {
+		case protocol.SpeedServer:
 			task.updateSpeedServerReport(input.ServerReport)
+		case protocol.SpeedBrowser:
+			if input.BrowserUploadBytes <= int64(task.BrowserQuotaMiB)<<20 {
+				task.BrowserUploadBytes = max(task.BrowserUploadBytes, input.BrowserUploadBytes)
+			}
 		}
 	case role == "client" && input.Status == protocol.SpeedRunning && task.Status != protocol.SpeedWaiting:
 		task.Status = protocol.SpeedRunning

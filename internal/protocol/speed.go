@@ -121,16 +121,17 @@ type SpeedServerReport struct {
 }
 
 type SpeedPoll struct {
-	IPerf             bool               `json:"iperf"`
-	BrowserMaxMiB     int                `json:"browser_max_mib,omitempty"`
-	BrowserMaxStreams int                `json:"browser_max_streams,omitempty"`
-	IPerfMaxStreams   int                `json:"iperf_max_streams,omitempty"`
-	ID                string             `json:"id,omitempty"`
-	Status            string             `json:"status,omitempty"`
-	Results           []SpeedResult      `json:"results,omitempty"`
-	Error             string             `json:"error,omitempty"`
-	Progress          *SpeedProgress     `json:"progress,omitempty"`
-	ServerReport      *SpeedServerReport `json:"server_report,omitempty"`
+	IPerf              bool               `json:"iperf"`
+	BrowserMaxMiB      int                `json:"browser_max_mib,omitempty"`
+	BrowserMaxStreams  int                `json:"browser_max_streams,omitempty"`
+	BrowserUploadBytes int64              `json:"browser_upload_bytes,omitempty"`
+	IPerfMaxStreams    int                `json:"iperf_max_streams,omitempty"`
+	ID                 string             `json:"id,omitempty"`
+	Status             string             `json:"status,omitempty"`
+	Results            []SpeedResult      `json:"results,omitempty"`
+	Error              string             `json:"error,omitempty"`
+	Progress           *SpeedProgress     `json:"progress,omitempty"`
+	ServerReport       *SpeedServerReport `json:"server_report,omitempty"`
 }
 
 // SpeedOrigin returns a canonical origin suitable for HTTPS, CORS, and CSP.

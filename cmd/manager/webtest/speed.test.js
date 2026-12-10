@@ -63,6 +63,35 @@ test("browser speed excludes slow startup and reports live samples during the ch
   assert(progress.every(sample => sample.live && sample.elapsed < result.elapsed));
 });
 
+for (const direction of ["download", "upload"]) {
+  test(`browser ${direction} reports live bytes before the first request finishes`, async () => {
+    const { measure, run, delay } = setup();
+    let measuring = false;
+    let uploaded = 0;
+    let completed = 0;
+    const live = [];
+    const result = await run(measure(async (size, _, reportBytes) => {
+      if (!measuring || completed > 0) {
+        await delay(100);
+        return;
+      }
+      for (let part = 1; part <= 4; part++) {
+        await delay(700);
+        const received = Math.floor(size * part / 4);
+        if (direction === "download") reportBytes(received);
+        else uploaded = received;
+      }
+      completed++;
+    }, 5000, 128 * MiB, () => { measuring = true; }, sample => {
+      if (completed === 0) live.push(sample);
+    }, 1, undefined, direction === "upload" ? () => uploaded : undefined));
+
+    assert(live.length >= 2, "expected repeated samples before the first request completed");
+    assert(live.every(sample => sample.live && sample.bitsPerSecond > 0));
+    assert(live[0].bytes < live[1].bytes && live[1].bytes <= result.bytes);
+  });
+}
+
 test("on a fast link the chosen quota includes warmup and ends sampling before its time target", async () => {
   for (const quota of [128, 256, 512]) {
     const { measure, run, delay } = setup();
