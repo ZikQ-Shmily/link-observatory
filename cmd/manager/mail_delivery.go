@@ -92,8 +92,16 @@ func (s *server) deliverNextMail(ctx context.Context, send mailSender) bool {
 	}
 	// Keep SMTP acceptance in memory even if persisting the queue fails, so
 	// the running manager never repeats an accepted delivery on its next tick.
-	s.state = next
-	if err := writeState(s.filename, next); err != nil {
+	if err := s.persistSync(next); err != nil {
+		s.state = next
+		s.stateGen++
+		s.dirty = true
+		if s.persistCh != nil {
+			select {
+			case s.persistCh <- struct{}{}:
+			default:
+			}
+		}
 		log.Printf("save mail queue: %v", err)
 	}
 	return true

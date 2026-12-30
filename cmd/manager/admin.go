@@ -332,6 +332,7 @@ func (s *server) deleteNode(w http.ResponseWriter, r *http.Request) {
 	next.NodeOrder = removeOrderEntry(next.NodeOrder, id)
 	next.Samples = maps.Clone(next.Samples)
 	delete(next.Samples, id)
+	next.removeRoutes(func(job protocol.RouteJob) bool { return job.ProbeID == id })
 	if s.commit(w, next) {
 		w.WriteHeader(http.StatusNoContent)
 	}

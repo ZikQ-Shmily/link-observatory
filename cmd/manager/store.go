@@ -217,13 +217,21 @@ func loadState(name string, now time.Time) (diskState, error) {
 }
 
 func writeState(name string, state diskState) error {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return writeStateBytes(name, data)
+}
+
+func writeStateBytes(name string, data []byte) error {
 	dir := filepath.Dir(name)
 	temp, err := os.CreateTemp(dir, ".state-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(temp.Name())
-	if err := json.NewEncoder(temp).Encode(state); err != nil {
+	if _, err := temp.Write(data); err != nil {
 		temp.Close()
 		return err
 	}

@@ -4,19 +4,26 @@ const root = document.querySelector("#ip-monitor-console");
 const content = root.querySelector("[data-content]");
 const main = root.querySelector("main");
 const nav = root.querySelector("[data-navigation]");
+const navIndicator = root.querySelector("[data-nav-indicator]");
+const eventCountBadge = root.querySelector("[data-event-count]");
+const clockTime = root.querySelector("[data-clock-time]");
 const accountActions = root.querySelector("[data-account-actions]");
 const dialog = root.querySelector("[data-dialog]");
 const notice = root.querySelector("[data-notice]");
-const state = { signedIn: false, view: "overview", previous: "overview", targetID: "", roundAt: "", data: null };
+const state = { signedIn: false, view: "overview", previous: "overview", targetID: "", roundAt: "", historySpan: 12, targetFilter: "all", targetQuery: "", data: null };
 const dateOptions = { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" };
 const dateFormat = new Intl.DateTimeFormat("zh-CN", dateOptions);
+const clockFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const roundDateFormat = new Intl.DateTimeFormat("zh-CN", { ...dateOptions, year: "numeric" });
-const historySize = 12;
+const overviewHistorySize = 12;
+const historySpans = [12, 48, 144];
 const mainViews = ["overview", "targets", "nodes", "speed", "events"];
 const observedTasks = new Map();
 let routeView = { panel: "connectivity", probe: "", direction: "out", family: 4, changeKey: "", openChangeKey: null, focusChange: false, data: null, error: "" };
 let rowDrag = null;
 let reorderPending = false;
+let lastNavRect = null;
+let lastStateSignature = "";
 
 const mailEvents = [
   ["probe_status", "探针状态"], ["tcp_status", "TCPing 状态"],
@@ -88,39 +95,97 @@ function isFresh(observation) {
   return observedAt >= (state.data.probe_schedule_start ?? 0) * 1000 &&
     Date.now() - observedAt <= freshnessMillis;
 }
-function reachabilityCount(observations, key) {
+function reachabilityStats(observations, key) {
   const probes = observations.map(item => item[key]).filter(probe => probe && !["error", "unavailable"].includes(probe.status));
   const good = probes.filter(probe => probe.status === "ok").length;
   const color = probes.length === 0 ? "quiet" : good === probes.length ? "ok" : good === 0 ? "bad" : "warn";
-  return '<span class="probe mono ' + color + '">' + (probes.length ? good + "/" + probes.length : "—") + "</span>";
+  return { good, total: probes.length, color, text: probes.length ? good + "/" + probes.length : "—" };
 }
-function counts(target, group, key) {
+function reachabilityCount(observations, key) {
+  const stats = reachabilityStats(observations, key);
+  return '<span class="probe mono ' + stats.color + '">' + stats.text + "</span>";
+}
+function groupObservations(target, group) {
   const online = new Set(state.data.nodes.filter(node => node.group === group && node.state === "online").map(node => node.id));
-  return reachabilityCount((target.latest ?? []).filter(item => online.has(item.node_id) && isFresh(item)), key);
+  return (target.latest ?? []).filter(item => online.has(item.node_id) && isFresh(item));
+}
+function counts(target, group, key, chip = false) {
+  const stats = reachabilityStats(groupObservations(target, group), key);
+  if (chip) return '<span class="probe-chip mono ' + stats.color + '">' + stats.text + "</span>";
+  return '<span class="probe mono ' + stats.color + '">' + stats.text + "</span>";
 }
 function overviewCounts(target, key) {
-  return '<span class="reachability-summary"><span>大陆 ' + counts(target, "mainland", key) +
-    '</span><span>境外 ' + counts(target, "overseas", key) + "</span></span>";
+  const mainland = reachabilityStats(groupObservations(target, "mainland"), key);
+  const overseas = reachabilityStats(groupObservations(target, "overseas"), key);
+  return '<span class="dual-probes">' +
+    '<span class="probe-chip mono ' + mainland.color + '">陆 ' + mainland.text + "</span>" +
+    '<span class="probe-chip mono ' + overseas.color + '">外 ' + overseas.text + "</span></span>";
+}
+function averageTargetRTT(target) {
+  const online = new Set(state.data.nodes.filter(node => node.state === "online").map(node => node.id));
+  const values = [];
+  for (const item of target.latest ?? []) {
+    if (!online.has(item.node_id) || !isFresh(item)) continue;
+    const sample = item.tcp?.status === "ok" && item.tcp?.received ? item.tcp.rtt_ms :
+      item.icmp?.status === "ok" && item.icmp?.received ? item.icmp.rtt_ms : null;
+    if (Number.isFinite(sample)) values.push(sample);
+  }
+  if (!values.length) return '<span class="subtle mono">—</span>';
+  const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
+  return '<span class="mono">' + avg.toFixed(1) + " ms</span>";
+}
+function overviewSpark(target) {
+  const rounds = recentRounds(target, overviewHistorySize);
+  const missing = '<span class="round-block missing" aria-hidden="true"></span>'.repeat(Math.max(0, overviewHistorySize - rounds.length));
+  const blocks = rounds.map(round => {
+    const [color, status] = roundStatus(round);
+    return '<span class="round-block ' + color + '" title="' + escape(time(round.at, roundDateFormat) + " · " + status) + '"></span>';
+  }).join("");
+  return '<span class="spark-inline" aria-label="最近 ' + overviewHistorySize + ' 轮状态">' + missing + blocks + "</span>";
+}
+function filteredTargets() {
+  const query = state.targetQuery.trim().toLowerCase();
+  return state.data.targets.filter(target => {
+    const verdict = verdicts[target.verdict] ?? verdicts.insufficient;
+    if (state.targetFilter !== "all" && verdict[0] !== state.targetFilter) return false;
+    if (query) {
+      const hay = (target.name + " " + address(target)).toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+}
+function targetFilterBar() {
+  const filters = [["all", "全部"], ["bad", "异常"], ["warn", "需关注"], ["ok", "可达"]];
+  return '<div class="filter-bar"><div class="seg-group" role="group" aria-label="状态筛选">' +
+    filters.map(([key, label]) => '<button type="button" class="seg-btn" data-action="target-filter" data-id="' + key +
+      '" aria-pressed="' + (state.targetFilter === key) + '">' + label + "</button>").join("") +
+    '</div><input type="search" class="filter-search" data-target-search placeholder="筛选名称、域名或 IP…" value="' +
+    escape(state.targetQuery) + '" aria-label="筛选监测目标"></div>';
 }
 function targetTable(editable = true) {
-  const rows = state.data.targets.map(target => {
+  const list = editable ? filteredTargets() : state.data.targets;
+  const canReorder = editable && state.targetFilter === "all" && !state.targetQuery.trim();
+  const rows = list.map(target => {
     const verdict = verdicts[target.verdict] ?? verdicts.insufficient;
     const link = targetLink(target);
-    const name = editable ? '<div class="reorder-name">' + reorderGrip(target) + '<div>' + link + '</div></div>' : link;
+    const name = canReorder ? '<div class="reorder-name">' + reorderGrip(target) + '<div>' + link + "</div></div>" : link;
     const results = editable ?
-      cell("大陆 TCPing", counts(target, "mainland", "tcp")) + cell("大陆 ICMP", counts(target, "mainland", "icmp")) +
-      cell("境外 TCPing", counts(target, "overseas", "tcp")) + cell("境外 ICMP", counts(target, "overseas", "icmp")) :
-      cell("TCPing", overviewCounts(target, "tcp")) + cell("ICMP", overviewCounts(target, "icmp"));
-    return '<tr data-state="' + verdict[0] + '"><td>' + name + '</td>' + results +
+      cell("大陆 TCPing", counts(target, "mainland", "tcp", true)) + cell("大陆 ICMP", counts(target, "mainland", "icmp", true)) +
+      cell("境外 TCPing", counts(target, "overseas", "tcp", true)) + cell("境外 ICMP", counts(target, "overseas", "icmp", true)) :
+      cell("TCPing 对比", overviewCounts(target, "tcp")) + cell("ICMP 对比", overviewCounts(target, "icmp")) +
+      cell("均延迟", averageTargetRTT(target)) + cell("近 12 轮趋势", overviewSpark(target));
+    return '<tr data-state="' + verdict[0] + '"><td>' + name + "</td>" + results +
       cell("当前判定", badge(verdict)) + (editable ? cell("操作", action("编辑", "edit-target", target.id, false, true)) : "") + "</tr>";
   });
   const headers = editable ? ["目标", "大陆 TCPing", "大陆 ICMP", "境外 TCPing", "境外 ICMP", "当前判定", "操作"] :
-    ["目标", "TCPing", "ICMP", "当前判定"];
-  const header = editable ? "" : '<div class="section-heading"><h2>目标可达性</h2><span class="subtle">可达节点 / 有效节点</span></div>';
+    ["目标", "TCPing 对比", "ICMP 对比", "均延迟", "近 12 轮趋势", "当前判定"];
+  const header = editable ? targetFilterBar() :
+    '<div class="section-heading"><h2>目标可达性矩阵</h2><span class="subtle">陆 = 大陆观测 · 外 = 境外观测 · 点击目标查看路由</span></div>';
   return table("监测目标", headers, rows, "target-table", header);
 }
-function recentRounds(target) {
-  return (target.history ?? []).slice(-historySize);
+function recentRounds(target, span = state.historySpan) {
+  return (target.history ?? []).slice(-span);
 }
 function roundStatus(round) {
   if (round.sampled === false) return ["missing", "未收到结果"];
@@ -132,15 +197,20 @@ function historyLegend() {
   return '<ul class="history-legend subtle" aria-label="探测历史图例">' + items.map(([color, label]) =>
     '<li><span class="round-block ' + color + '" aria-hidden="true"></span>' + escape(label) + "</li>").join("") + "</ul>";
 }
-function roundMarks(rounds, selectedAt) {
-  const missing = '<span class="round-block missing" aria-hidden="true"></span>'.repeat(historySize - rounds.length);
+function historySpanControls() {
+  return '<div class="seg-group" role="group" aria-label="历史轮次范围">' + historySpans.map(span =>
+    '<button type="button" class="seg-btn" data-action="history-span" data-id="' + span + '" aria-pressed="' +
+    (state.historySpan === span) + '">' + span + " 轮</button>").join("") + "</div>";
+}
+function roundMarks(rounds, selectedAt, span = state.historySpan) {
+  const missing = '<span class="round-block missing" aria-hidden="true"></span>'.repeat(Math.max(0, span - rounds.length));
   const blocks = rounds.map(round => {
     const [color, status] = roundStatus(round);
     const label = escape(time(round.at, roundDateFormat) + " · " + status);
     return '<button type="button" class="round-block ' + color + '" data-action="round-detail" data-id="' + escape(round.at) +
       '" aria-pressed="' + (round.at === selectedAt) + '" title="' + label + '" aria-label="' + label + '"></button>';
   }).join("");
-  return '<div class="history-bars" role="group" aria-label="最近探测轮次">' + missing + blocks + "</div>";
+  return '<div class="history-bars" data-span="' + span + '" role="group" aria-label="最近 ' + span + ' 轮探测">' + missing + blocks + "</div>";
 }
 function historyAxis(times) {
   if (!times.length) return "";
@@ -180,40 +250,54 @@ function selectRound(at) {
 }
 function overview() {
   const online = state.data.nodes.filter(node => node.state === "online").length;
-  const active = state.data.events.filter(event => event.state === "active").length;
+  const activeEvents = state.data.events.filter(event => event.state === "active");
+  const routeData = state.data.route_overview ?? {};
+  const enabledRoutes = routeData.enabled_targets ?? 0;
   function metric(label, value, css = "") {
     return '<div class="metric"><dt>' + label + '</dt><dd class="mono ' + css + '">' + value + "</dd></div>";
   }
-  return '<section class="overview-hero"><div class="overview-intro"><h1>跨区 IP 可达性监测</h1><p>大陆与境外节点每 ' +
-    escape(intervalMinutes()) + ' 分钟执行 TCPing 和 ICMP。</p></div><div class="hero-actions">' +
-    action("添加目标", "target-form", "", true) + action("部署节点", "node-form") +
-    '</div></section>' +
-    '<dl class="metrics">' + metric("监测目标", state.data.targets.length) + metric("活跃异常", active, "num-alert") +
-    metric("在线探针", online + " <small>/ " + state.data.nodes.length + "</small>") + "</dl>" +
+  let alertBanner = "";
+  if (activeEvents.length) {
+    const primary = activeEvents[0];
+    const verdict = verdicts[primary.verdict] ?? verdicts.insufficient;
+    const hasTarget = state.data.targets.some(target => target.id === primary.target_id);
+    const cta = hasTarget ? action("定位排查 →", "detail", primary.target_id) :
+      '<button type="button" class="action" data-view="events">查看异常 →</button>';
+    alertBanner = '<div class="alert-banner" role="alert"><div class="alert-banner-copy">' +
+      '<span class="live-dot bad" aria-hidden="true"></span><strong>' + activeEvents.length + " 项活跃异常</strong>" +
+      "<span>" + escape(primary.target_name) + "（" + escape(verdict[1]) +
+      (activeEvents.length > 1 ? "，另有 " + (activeEvents.length - 1) + " 项进行中" : "") + "）</span></div>" + cta + "</div>";
+  }
+  return '<section class="overview-hero"><div class="overview-intro"><h1>跨区链路总览</h1><p>大陆与境外节点每 ' +
+    escape(intervalMinutes()) + ' 分钟并行执行 TCPing 和 ICMP，自动比对区域可达性差异。</p></div><div class="hero-actions">' +
+    action("部署节点", "node-form") + action("+ 添加目标", "target-form", "", true) +
+    "</div></section>" + alertBanner +
+    '<dl class="metrics">' +
+    metric("监测目标", state.data.targets.length + " <small>个主机</small>") +
+    metric("活跃异常", activeEvents.length + " <small>进行中</small>", activeEvents.length ? "num-alert" : "") +
+    metric("在线探针", online + " <small>/ " + state.data.nodes.length + " 台</small>", online ? "num-ok" : "") +
+    metric("定时路由追踪", escape(enabledRoutes) + " <small>/ " + state.data.targets.length + " 已启用</small>") + "</dl>" +
     targetTable(false) + routeOverview(state.data.route_overview);
 }
 function routeOverview(data) {
-  const { enabled_targets = 0, online_runners = 0, deployed_runners = 0, latest_trace_at = 0, changes = [] } = data ?? {};
-  const latest = latest_trace_at ? escape(routeTime(latest_trace_at)) + ' <small>北京时间</small>' : "—";
-  const summary = '<section class="surface"><div class="section-heading"><h2>路由概况</h2></div>' +
-    '<dl class="route-overview-metrics"><div><dt>已启用定时追踪</dt><dd><span class="mono">' + escape(enabled_targets) +
-    '</span> <small>/ ' + state.data.targets.length + ' 个目标</small></dd></div><div><dt>在线回程端</dt><dd>' +
-    '<span class="mono' + (online_runners ? " ok" : "") + '">' + escape(online_runners) + '</span> <small>台 · 已部署 ' +
-    escape(deployed_runners) + ' 台</small></dd></div><div><dt>最近一次追踪</dt><dd class="route-overview-time">' +
-    latest + '</dd></div></dl></section>';
+  const { online_runners = 0, deployed_runners = 0, latest_trace_at = 0, changes = [] } = data ?? {};
+  const metaParts = ["回程端在线 " + online_runners + "/" + deployed_runners];
+  if (latest_trace_at) metaParts.push("最近追踪 " + routeTime(latest_trace_at));
+  metaParts.push("北京时间");
   const rows = (changes ?? []).map(change => {
     const key = routeChangeKey(change.target_id, change.probe_id, change.direction, change.family, change.window, change.at);
     const direction = change.direction === "back" ? "回程" : "去程";
     const hops = change.hops?.length ? "第 " + change.hops.join("、") + " 跳" : "—";
     return '<li><button type="button" class="route-feed-row route-feed-entry" data-action="route-overview-change" data-id="' +
       escape(change.target_id) + '" data-change-key="' + escape(key) + '"><span class="mono">' + escape(routeTime(change.at)) +
-      '</span><strong>' + escape(change.target_name) + '</strong><span>' + escape(change.probe_name) + '</span><span>' +
-      escape(direction + " · IPv" + change.family) + '</span><span>' + escape(hops) + '</span><span class="route-feed-arrow" aria-hidden="true">›</span></button></li>';
+      "</span><strong>" + escape(change.target_name) + "</strong><span>" + escape(change.probe_name) + "</span><span>" +
+      escape(direction + " · IPv" + change.family) + "</span><span>" + escape(hops) + '</span><span class="route-feed-arrow" aria-hidden="true">›</span></button></li>';
   }).join("");
-  return summary + '<section class="surface"><div class="section-heading"><h2>最近路由变化</h2><span class="subtle">北京时间</span></div>' +
+  return '<section class="surface"><div class="section-heading"><h2>最近路由变化</h2><span class="subtle">' +
+    escape(metaParts.join(" · ")) + "</span></div>" +
     (rows ? '<div class="route-feed-row route-feed-columns" aria-hidden="true">' +
-      '<span>时间</span><span>目标</span><span>探针</span><span>方向 / IP</span><span>变化跳点</span></div>' +
-      '<ol class="route-feed">' + rows + '</ol>' : '<p class="empty">暂无路由变化</p>') + '</section>';
+      "<span>时间</span><span>目标</span><span>探针</span><span>方向 / IP</span><span>变化跳点</span></div>" +
+      '<ol class="route-feed">' + rows + "</ol>" : '<p class="empty">暂无路由变化</p>') + "</section>";
 }
 function probe(probe, protocol) {
   if (!probe) return badge(["quiet", "待测量"]);
@@ -248,20 +332,28 @@ const routeErrors = {
   "target has no resolved address for this family": "目标未解析到此协议的地址。",
   "NextTrace failed to return route JSON": "NextTrace 执行失败，请检查主机权限及 NextTrace 状态。"
 };
+function meterBar(value, max, tone = "") {
+  const clamped = Math.max(0, Math.min(max, Number(value) || 0));
+  return '<progress class="meter' + (tone ? " " + tone : "") + '" value="' + clamped.toFixed(1) + '" max="' + max + '"></progress>';
+}
 function routeHops(result) {
   const entries = result.hops ?? [];
   if (!entries.length) return '<p class="empty">未收到任何跳点响应</p>';
+  const maxRtt = Math.max(40, ...entries.map(hop => Number(hop.rtt_ms) || 0));
   const rows = [];
   for (let i = 1; i <= Math.max(...entries.map(hop => hop.ttl)); i++) {
     const hops = entries.filter(hop => hop.ttl === i);
     if (!hops.length) {
-      rows.push("<tr><td>" + i + "</td>" + cell("IP", '<span class="subtle">无响应</span>') +
+      rows.push('<tr><td class="mono">' + i + "</td>" + cell("IP", '<span class="subtle">无响应</span>') +
         cell("延迟", "—") + cell("地区", "—") + cell("ASN / 线路", "—") + cell("反向解析", "—") + "</tr>");
       continue;
     }
     for (const hop of hops) {
-      rows.push("<tr><td>" + i + "</td>" +
-        cell("IP", '<code>' + escape(hop.ip) + '</code>') + cell("延迟", Number(hop.rtt_ms).toFixed(2) + " ms") +
+      const rtt = Number(hop.rtt_ms) || 0;
+      const tone = rtt > 180 ? "warn" : hop.asn?.includes("4809") ? "accent" : "";
+      rows.push('<tr><td class="mono">' + i + "</td>" +
+        cell("IP", "<code>" + escape(hop.ip) + "</code>") +
+        cell("延迟", '<div class="meter-cell"><span class="mono">' + rtt.toFixed(2) + " ms</span>" + meterBar(rtt, maxRtt, tone) + "</div>") +
         cell("地区", escape(hop.location || "—")) +
         cell("ASN / 线路", escape([hop.asn, hop.network].filter(Boolean).join(" · ") || "—")) +
         cell("反向解析", escape(hop.hostname || "—")) + "</tr>");
@@ -281,8 +373,8 @@ function routeChangeComparison(hops) {
   return '<div class="route-change-comparison"><table aria-label="变化跳点前后对照">' +
     '<colgroup><col class="route-change-ttl"><col><col></colgroup>' +
     '<thead><tr><th scope="col">跳点</th><th scope="col">变化前</th><th scope="col">变化后</th></tr></thead><tbody>' +
-    hops.map(hop => '<tr><th scope="row">第 ' + escape(hop.ttl) + " 跳</th><td>" + routeChangeHopList(hop.before) +
-      "</td><td>" + routeChangeHopList(hop.after) + "</td></tr>").join("") + "</tbody></table></div>";
+    hops.map(hop => '<tr><th scope="row">第 ' + escape(hop.ttl) + ' 跳</th><td class="diff-before">' + routeChangeHopList(hop.before) +
+      '</td><td class="diff-after">' + routeChangeHopList(hop.after) + "</td></tr>").join("") + "</tbody></table></div>";
 }
 function routeChangeTimestamp(at) {
   const date = new Date(at * 1000);
@@ -402,30 +494,63 @@ function routePanel(target) {
 }
 function detail(target) {
   const panels = [["connectivity", "连通性"], ["routes", "路由追踪"], ["changes", "变化记录"]];
-  const panelButtons = '<div class="node-actions route-filters" role="group" aria-label="目标详情">' +
-    panels.map(([id, label]) => routeChoice(label, "detail-panel", id, routeView.panel === id)).join("") + "</div>";
-  const header = action("返回", "back", "", false, true) +
+  const panelButtons = '<div class="route-filters" role="group" aria-label="目标详情"><div class="seg-group">' +
+    panels.map(([id, label]) => '<button type="button" class="seg-btn" data-action="detail-panel" data-id="' + id +
+      '" aria-pressed="' + (routeView.panel === id) + '">' + escape(label) + "</button>").join("") + "</div></div>";
+  const header = action("← 返回", "back", "", false, true) +
     heading(target.name, address(target), action("编辑目标", "edit-target", target.id) + action("移除目标", "remove-target", target.id)) +
     panelButtons;
   return header + (routeView.panel === "connectivity" ? connectivity(target) :
-    '<div class="detail-grid">' + routePanel(target) + '</div>');
+    '<div class="detail-grid">' + routePanel(target) + "</div>");
 }
 function connectivity(target) {
   const hostnameTarget = !target.ip.includes(":") && /[a-z]/i.test(target.ip);
+  const verdict = verdicts[target.verdict] ?? verdicts.insufficient;
+  const maxRtt = Math.max(80, ...(target.latest ?? []).map(item =>
+    Math.max(item.tcp?.received ? Number(item.tcp.rtt_ms) || 0 : 0, item.icmp?.received ? Number(item.icmp.rtt_ms) || 0 : 0)
+  ));
   const rows = state.data.nodes.map(node => {
-    const item = (target.latest ?? []).find(item => item.node_id === node.id);
+    const item = (target.latest ?? []).find(entry => entry.node_id === node.id);
     const resolved = item?.resolved_ip ? '<code class="target-address">解析 IP ' + escape(item.resolved_ip) + "</code>" :
       hostnameTarget && item?.tcp?.status === "error" ? '<span class="target-address">DNS 解析失败</span>' : "";
+    const sampleRtt = item?.tcp?.status === "ok" && item.tcp.received ? Number(item.tcp.rtt_ms) :
+      item?.icmp?.status === "ok" && item.icmp.received ? Number(item.icmp.rtt_ms) : null;
+    const tone = item?.tcp?.status && item.tcp.status !== "ok" ? "bad" :
+      sampleRtt > 140 ? "warn" : sampleRtt > 60 ? "accent" : "";
+    const rttCell = sampleRtt !== null ? '<div class="meter-cell"><span class="mono subtle">' + sampleRtt.toFixed(1) + " ms</span>" +
+      meterBar(sampleRtt, maxRtt, tone) + "</div>" : '<span class="subtle">—</span>';
     return "<tr><td><strong>" + escape(node.name) + "</strong>" + egressLines(node) + resolved + "</td>" +
       cell("运营商", escape(node.isp)) + cell("地区", escape(node.location)) +
       cell("TCPing", probe(item?.tcp, "TCPing")) + cell("ICMP", probe(item?.icmp, "ICMP")) +
-      cell("观测时间", '<span class="subtle">' + escape(time(item?.observed_at)) + "</span>") +
+      cell("延迟分布", rttCell) +
+      cell("观测时间", '<span class="subtle mono">' + escape(time(item?.observed_at)) + "</span>") +
       cell("节点连接", badge(nodeLabels[node.state] ?? nodeLabels.pending)) + "</tr>";
   });
-  return '<div class="detail-grid"><div>' + badge(verdicts[target.verdict] ?? verdicts.insufficient) +
-    "</div>" + table("探测节点", ["探针", "运营商", "地区", "TCPing", "ICMP", "观测时间（北京时间）", "节点连接"], rows, "node-table") +
-    '<section class="surface"><div class="section-heading"><h2>最近探测轮次</h2><span class="subtle">北京时间</span></div>' +
+  const mTcp = reachabilityStats(groupObservations(target, "mainland"), "tcp");
+  const mIcmp = reachabilityStats(groupObservations(target, "mainland"), "icmp");
+  const oTcp = reachabilityStats(groupObservations(target, "overseas"), "tcp");
+  const oIcmp = reachabilityStats(groupObservations(target, "overseas"), "icmp");
+  const summary = '<div class="evidence" data-state="' + verdict[0] + '"><div class="evidence-head">' + badge(verdict) +
+    '<span class="dual-probes"><span class="probe-chip mono ' + mTcp.color + '">陆 TCP ' + mTcp.text +
+    '</span><span class="probe-chip mono ' + mIcmp.color + '">陆 ICMP ' + mIcmp.text +
+    '</span><span class="probe-chip mono ' + oTcp.color + '">外 TCP ' + oTcp.text +
+    '</span><span class="probe-chip mono ' + oIcmp.color + '">外 ICMP ' + oIcmp.text + "</span></span></div></div>";
+  return '<div class="detail-grid">' + summary +
+    table("探测节点", ["探针", "运营商", "地区", "TCPing", "ICMP", "延迟分布", "观测时间（北京时间）", "节点连接"], rows, "node-table") +
+    '<section class="surface"><div class="section-heading"><div><h2>最近探测轮次</h2><p class="subtle">已记录 ' +
+    escape((target.history ?? []).length) + " 轮 · 点击任意轮次查看协议明细 · 北京时间</p></div>" + historySpanControls() + "</div>" +
     detailHistory(target) + "</section></div>";
+}
+function nodeResourceSummary(node) {
+  const stats = node.metrics;
+  if (!stats) return '<span class="subtle">—</span>';
+  const cpu = Number.isFinite(stats.cpu_usage_percent) ? stats.cpu_usage_percent : null;
+  const memPct = stats.memory?.total_bytes > 0 ? (stats.memory.used_bytes / stats.memory.total_bytes) * 100 : null;
+  if (cpu === null && memPct === null) return '<span class="subtle">—</span>';
+  const label = [cpu !== null ? "CPU " + cpu.toFixed(0) + "%" : "", memPct !== null ? "RAM " + memPct.toFixed(0) + "%" : ""].filter(Boolean).join(" · ");
+  const meterValue = memPct ?? cpu ?? 0;
+  const tone = meterValue >= 85 ? "bad" : meterValue >= 70 ? "warn" : "";
+  return '<div class="meter-cell"><span class="mono subtle">' + escape(label) + "</span>" + meterBar(meterValue, 100, tone) + "</div>";
 }
 function nodes() {
   const rows = state.data.nodes.map(node => {
@@ -436,19 +561,20 @@ function nodes() {
     const controls = action("编辑", "edit-node", node.id, false, true) +
       deployment + action("移除节点", "remove-node", node.id, false, true);
     return '<tr><td><div class="reorder-name">' + reorderGrip(node) +
-      '<div>' + action(node.name, "node-details", node.id, false, true) + '<code class="target-address">' + escape(node.id) +
+      "<div>" + action(node.name, "node-details", node.id, false, true) + '<code class="target-address">' + escape(node.id) +
       (node.version ? " · " + agentVersion(node.version, state.data.latest_probe_version) : "") +
       "</code>" + updateAvailable(node.update_available) + updateStatus(node.update) + egressLines(node) + "</div></div></td>" +
       cell("运营商", escape(node.isp)) + cell("地区", escape(node.location)) +
-      cell("分组", node.group === "mainland" ? "大陆观测" : "境外观测") +
+      cell("分组", '<span class="probe-chip quiet">' + (node.group === "mainland" ? "大陆观测" : "境外观测") + "</span>") +
       cell("连接", badge(nodeLabels[node.state] ?? nodeLabels.pending)) +
-      cell("ICMP", escape(capability)) + cell("最近心跳", escape(time(node.last_seen))) +
+      cell("资源", nodeResourceSummary(node)) +
+      cell("ICMP", escape(capability)) + cell("最近心跳", '<span class="mono subtle">' + escape(time(node.last_seen)) + "</span>") +
       '<td><div class="node-actions">' + controls + "</div></td></tr>";
   });
-  const caption = "每 " + intervalMinutes() + " 分钟探测 · 默认启用 ICMP";
+  const caption = "每 " + intervalMinutes() + " 分钟探测 · 默认启用 ICMP · 点击节点名称查看宿主机资源";
   const updateAll = state.data.release_configured ? action("一键更新", "batch-update") : "";
-  return heading("探针节点", caption, updateAll + action("探测设置", "settings-form") + action("添加节点", "node-form", "", true)) +
-    table("探针节点", ["节点", "运营商", "地区", "分组", "连接", "ICMP", "最近心跳", "操作"], rows, "node-table");
+  return heading("探针节点", caption, updateAll + action("探测设置", "settings-form") + action("+ 添加节点", "node-form", "", true)) +
+    table("探针节点", ["节点", "运营商", "地区", "分组", "连接", "资源占用", "ICMP", "最近心跳", "操作"], rows, "node-table");
 }
 function formatBytes(bytes) {
   const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
@@ -470,13 +596,20 @@ function nodeDetails(node) {
   const fact = (label, value) => "<div><dt>" + label + "</dt><dd>" + value + "</dd></div>";
   const stats = node.metrics;
   const statsFresh = node.state === "online" && Date.now() - Date.parse(stats?.observed_at) <= 180_000;
+  const barRow = (label, text, pct, tone = "") => '<div class="meter-cell"><div class="meter-label"><span>' + escape(label) +
+    '</span><strong class="mono">' + escape(text) + "</strong></div>" + meterBar(pct, 100, tone) + "</div>";
+  const cpuPct = Number.isFinite(stats?.cpu_usage_percent) ? stats.cpu_usage_percent : null;
+  const memPct = stats?.memory?.total_bytes > 0 ? (stats.memory.used_bytes / stats.memory.total_bytes) * 100 : null;
+  const diskPct = stats?.disk?.total_bytes > 0 ? (stats.disk.used_bytes / stats.disk.total_bytes) * 100 : null;
+  const bars = stats ? '<div class="node-resource-bars">' +
+    (cpuPct !== null ? barRow("CPU" + (stats.cpu_cores ? " (" + stats.cpu_cores + " 核)" : ""), cpuPct.toFixed(1) + "%", cpuPct, cpuPct >= 85 ? "bad" : cpuPct >= 70 ? "warn" : "accent") : "") +
+    (memPct !== null ? barRow("内存（已用 / 总量）", formatCapacity(stats.memory) + " · " + memPct.toFixed(0) + "%", memPct, memPct >= 85 ? "bad" : memPct >= 70 ? "warn" : "") : "") +
+    (diskPct !== null ? barRow("根文件系统（已用 / 总量）", formatCapacity(stats.disk) + " · " + diskPct.toFixed(0) + "%", diskPct, diskPct >= 85 ? "bad" : diskPct >= 70 ? "warn" : "") : "") +
+    "</div>" : "";
   const system = stats ? '<p class="subtle">采集于 ' + escape(time(stats.observed_at)) + "（北京时间）" +
     (statsFresh ? "" : " · 上次上报") + '</p><dl class="node-detail-facts">' +
     fact("系统", escape([stats.os, stats.arch].filter(Boolean).join(" · ") || "—")) +
-    fact("CPU", escape([stats.cpu_cores ? stats.cpu_cores + " 逻辑核" : "", Number.isFinite(stats.cpu_usage_percent)
-      ? "使用率 " + stats.cpu_usage_percent.toFixed(1) + "%" : ""].filter(Boolean).join(" · ") || "—")) +
-    fact("内存（已用 / 总量）", escape(formatCapacity(stats.memory))) +
-    fact("根文件系统（已用 / 总量）", escape(formatCapacity(stats.disk))) + "</dl>" :
+    fact("逻辑核心", escape(stats.cpu_cores ? stats.cpu_cores + " 核" : "—")) + "</dl>" + bars :
     '<p class="subtle">等待探针上报系统信息。</p>';
   return '<dl class="node-detail-facts">' +
     fact("连接状态", badge(nodeLabels[node.state] ?? nodeLabels.pending)) +
@@ -514,32 +647,79 @@ function events() {
       target ? targetLink(target) : escape(event.target_name);
     const status = event.state === "active" ? ["bad", "进行中"] :
       event.state === "superseded" ? ["quiet", "地址已更改"] : ["ok", "已恢复"];
-    return "<tr><td>" + label + resolved + "</td>" +
+    return '<tr data-state="' + status[0] + '"><td>' + label + resolved + "</td>" +
       cell("状态", badge(status)) +
       cell("判定", badge(verdicts[event.verdict] ?? verdicts.insufficient)) +
       cell("受影响运营商", escape((event.affected_isp_names ?? event.affected_isps ?? []).join("、") || "—")) +
-      cell("开始", escape(time(event.started_at))) + cell("结束", escape(time(event.ended_at))) + "</tr>";
+      cell("开始", '<span class="mono">' + escape(time(event.started_at)) + "</span>") +
+      cell("结束", '<span class="mono subtle">' + escape(time(event.ended_at)) + "</span>") + "</tr>";
   });
   return heading("异常事件", "北京时间 · 连续三轮触发，连续两轮恢复") +
     table("异常事件", ["目标", "状态", "判定", "受影响运营商", "开始", "结束"], rows, "event-table");
 }
-function render() {
+function syncClock() {
+  if (clockTime) clockTime.textContent = clockFormat.format(new Date()) + " CST";
+}
+function syncNavIndicator(animate = false) {
+  if (!nav || !navIndicator || nav.hidden) return;
+  const active = nav.querySelector('[aria-current="page"]');
+  if (!active) return;
+  const left = active.offsetLeft;
+  const width = active.offsetWidth;
+  if (animate && lastNavRect) {
+    nav.removeAttribute("data-ready");
+    navIndicator.style.width = lastNavRect.width + "px";
+    navIndicator.style.transform = "translateX(" + lastNavRect.left + "px)";
+    void navIndicator.offsetWidth;
+    nav.setAttribute("data-ready", "");
+    navIndicator.style.width = width + "px";
+    navIndicator.style.transform = "translateX(" + left + "px)";
+  } else {
+    nav.removeAttribute("data-ready");
+    navIndicator.style.width = width + "px";
+    navIndicator.style.transform = "translateX(" + left + "px)";
+    nav.setAttribute("data-measured", "");
+    requestAnimationFrame(() => requestAnimationFrame(() => nav.setAttribute("data-ready", "")));
+  }
+  lastNavRect = { left, width };
+}
+function render(animateNav = false) {
   if (state.view !== "speed") closeSpeedLive();
   nav.hidden = accountActions.hidden = !state.signedIn;
   if (!state.signedIn) {
+    lastNavRect = null;
     if (dialog.open) dialog.close();
-    content.innerHTML = '<section class="login"><h1>管理端登录</h1><form data-form="login" class="form-fields">' +
+    content.innerHTML = '<section class="login"><div class="login-head"><img class="login-icon" src="/icon.svg" alt="" width="36" height="36"><div><h1>管理端登录</h1><p class="subtle">链路观测控制台</p></div></div>' +
+      '<form data-form="login" class="form-fields">' +
       '<label>管理员密码<input type="password" name="password" autocomplete="current-password" required></label>' +
       '<p class="form-message" role="alert" data-error></p><button type="submit" class="action primary">登录</button></form></section>';
     return;
   }
+  const activeCount = state.data.events.filter(event => event.state === "active").length;
+  if (eventCountBadge) {
+    eventCountBadge.textContent = String(activeCount);
+    eventCountBadge.hidden = activeCount === 0;
+  }
+  syncClock();
   main.dataset.page = state.view;
   for (const button of nav.querySelectorAll("[data-view]")) {
     const current = state.view === "detail" ? "targets" : state.view;
     if (button.dataset.view === current) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
-  if (state.view === "targets") content.innerHTML = heading("监测目标", "可达节点 / 有效节点", action("添加目标", "target-form", "", true)) + targetTable();
+  syncNavIndicator(animateNav);
+  if (state.view === "targets") {
+    const searchActive = document.activeElement?.hasAttribute("data-target-search");
+    const caret = searchActive ? document.activeElement.selectionStart : null;
+    content.innerHTML = heading("监测目标", "支持状态筛选、关键词检索与拖动排序", action("+ 添加目标", "target-form", "", true)) + targetTable();
+    if (searchActive) {
+      const input = content.querySelector("[data-target-search]");
+      if (input) {
+        input.focus({ preventScroll: true });
+        if (caret !== null) input.setSelectionRange(caret, caret);
+      }
+    }
+  }
   else if (state.view === "nodes") content.innerHTML = nodes();
   else if (state.view === "events") content.innerHTML = events();
   else if (state.view === "speed") renderSpeed();
@@ -576,6 +756,7 @@ function restorePage() {
     state.previous = mainViews.includes(page.previous) ? page.previous : "targets";
     state.targetID = page.targetID;
     state.roundAt = typeof page.roundAt === "string" ? page.roundAt : "";
+    if (historySpans.includes(page.historySpan)) state.historySpan = page.historySpan;
     if (["connectivity", "routes", "changes"].includes(page.panel)) routeView.panel = page.panel;
     if (typeof page.probe === "string") routeView.probe = page.probe;
     if (page.direction === "back") routeView.direction = "back";
@@ -585,15 +766,16 @@ function restorePage() {
   }
 }
 function rememberPage() {
-  const { view, previous, targetID, roundAt } = state;
+  const { view, previous, targetID, roundAt, historySpan } = state;
   const { panel, probe, direction, family, changeKey, openChangeKey } = routeView;
-  const page = view === "detail" ? { view, previous, targetID, roundAt, panel, probe, direction, family, changeKey, openChangeKey } : { view };
+  const page = view === "detail" ? { view, previous, targetID, roundAt, historySpan, panel, probe, direction, family, changeKey, openChangeKey } : { view };
   window.history.replaceState({ ...window.history.state, linkObservatoryPage: page }, "");
 }
 function navigate(view) {
+  const changed = state.view !== view;
   state.view = view;
   rememberPage();
-  render();
+  render(changed);
   if (view === "nodes" || view === "detail") void refresh();
 }
 function openTarget(id, panel = "connectivity", changeKey = "") {
@@ -1003,6 +1185,7 @@ function showLogin(text = "", success = false) {
   latestRouteLoad++;
   state.signedIn = false;
   state.data = null;
+  lastStateSignature = "";
   resetSpeed();
   observedTasks.clear();
   routeView.data = null;
@@ -1011,12 +1194,16 @@ function showLogin(text = "", success = false) {
   message(text, success);
   content.querySelector('[name="password"]').focus();
 }
-async function refresh() {
+async function refresh(background = false) {
   const request = ++latestRefresh;
   try {
     const data = await api(state.view === "nodes" ? "state?probe_version=1" : "state");
     if (request !== latestRefresh || rowDrag || reorderPending) return;
-    state.data = { ...data, nodes: data.nodes ?? [], targets: data.targets ?? [], events: data.events ?? [] };
+    const nextData = { ...data, nodes: data.nodes ?? [], targets: data.targets ?? [], events: data.events ?? [] };
+    const signature = JSON.stringify(nextData);
+    const unchanged = background && state.signedIn && signature === lastStateSignature;
+    state.data = nextData;
+    lastStateSignature = signature;
     for (const node of state.data.nodes) observeTask("node-update", node.id, node.update);
     state.signedIn = true;
     message();
@@ -1025,7 +1212,7 @@ async function refresh() {
       navigate("targets");
       return;
     }
-    render();
+    if (!unchanged) render();
     if (state.view === "detail" && routeView.panel !== "connectivity") await loadRoutes(state.targetID);
     syncUpdateDialog();
     syncNodeDetails();
@@ -1114,8 +1301,25 @@ root.addEventListener("click", async event => {
   const button = event.target.closest("button");
   if (!button || button.type === "submit") return;
   const { view, action, id } = button.dataset;
-  if (view) return navigate(view);
+  if (view) {
+    if (state.signedIn) return navigate(view);
+    return;
+  }
   if (!action) return;
+  if (action === "target-filter") {
+    state.targetFilter = id;
+    render();
+    return;
+  }
+  if (action === "history-span") {
+    const span = Number(id);
+    if (historySpans.includes(span)) {
+      state.historySpan = span;
+      rememberPage();
+      render();
+    }
+    return;
+  }
   const target = state.data?.targets.find(target => target.id === id);
   const node = state.data?.nodes.find(node => node.id === id);
   try {
@@ -1351,8 +1555,17 @@ content.addEventListener("keydown", event => {
   const index = state.data[list].findIndex(item => item.id === grip.dataset.reorder);
   void persistOrder(list, grip.dataset.reorder, index + (event.key === "ArrowUp" ? -1 : 1), true);
 });
+content.addEventListener("input", event => {
+  if (!event.target.hasAttribute("data-target-search")) return;
+  state.targetQuery = event.target.value;
+  render();
+});
+window.addEventListener("resize", () => syncNavIndicator(false));
 restorePage();
 void refresh();
 window.setInterval(() => {
-  if (state.signedIn && !document.hidden && !rowDrag && !reorderPending && (!dialog.open || currentUpdateDialog() || currentNodeDetails())) void refresh();
+  if (state.signedIn && !document.hidden) syncClock();
+}, 1000);
+window.setInterval(() => {
+  if (state.signedIn && !document.hidden && !rowDrag && !reorderPending && (!dialog.open || currentUpdateDialog() || currentNodeDetails())) void refresh(true);
 }, 20000);

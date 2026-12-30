@@ -70,9 +70,9 @@ function syncSpeedLive(task) {
 function renderSpeed() {
   if (!content.querySelector("[data-speed-page]")) {
     content.innerHTML = `<section data-speed-page>
-      <header class="page-heading"><h1>网络测速</h1><button type="button" class="action" data-speed-settings>测速设置</button></header>
-      <div class="route-filters speed-modes" role="group" aria-label="测速方式">${speedModes.map(([id, label]) =>
-        '<button type="button" class="action" data-speed-mode="' + id + '">' + label + "</button>").join("")}</div>
+      <header class="page-heading"><div><h1>网络测速</h1><p class="subtle">支持浏览器直连 HTTP、探针 iPerf3 与临时 iPerf3 服务端三种模式。</p></div><button type="button" class="action" data-speed-settings>测速设置</button></header>
+      <div class="route-filters speed-modes" role="group" aria-label="测速方式"><div class="seg-group">${speedModes.map(([id, label]) =>
+        '<button type="button" class="seg-btn" data-speed-mode="' + id + '">' + label + "</button>").join("")}</div></div>
       <div class="speed-path" aria-label="测速路径">
         <div><span class="subtle">发起端</span><strong data-speed-source>当前浏览器</strong><small class="subtle" data-speed-source-meta></small></div>
         <span class="speed-arrow" aria-hidden="true">⇄</span>
