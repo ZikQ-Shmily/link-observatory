@@ -1,530 +1,1397 @@
-#ip-monitor-console {
-    --paper: #fdfdfd;
-    --surface-soft: #f6f6f8;
-    --panel: #fff;
-    --ink: #1c2024;
-    --muted: #60646c;
-    --line: #f0f0f3;
-    --edge: #dcdee0;
-    --primary: #000;
-    --primary-active: #1a1a1a;
-    --link: #0d74ce;
-    --terminal: #171717;
-    --success: #167342;
-    --success-soft: #e8f7ed;
-    --danger: #a12f37;
-    --danger-soft: #fceef0;
-    --warning: #845007;
-    --warning-soft: #fff5e4;
-    --quiet: #f0f0f3;
-    --gutter: clamp(20px, 4.7vw, 48px);
-    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
-    color-scheme: light;
-    color: var(--ink);
-    font: 400 14px/1.5 Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  }
-  #ip-monitor-console * { box-sizing: border-box; }
-  #ip-monitor-console [hidden] { display: none !important; }
-  #ip-monitor-console :is(h1,h2,p,dl,dd) { margin: 0; }
-  #ip-monitor-console :is(h1,h2) { font-family: inherit; }
-  #ip-monitor-console :is(button,input,textarea) { font: inherit; }
-  #ip-monitor-console :is(button,input,textarea):focus-visible {
-    outline: 2px solid var(--ink);
-    outline-offset: 3px;
-  }
-  #ip-monitor-console button { color: inherit; cursor: pointer; }
-  #ip-monitor-console :is(code,time,.mono) { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-  #ip-monitor-console :is(i[data-lucide],svg.lucide) { width: 16px; height: 16px; flex: none; }
-  #ip-monitor-console i[data-lucide] { display: none; }
-  #ip-monitor-console .console-shell {
-    background: var(--paper);
-    border: 1px solid var(--edge);
-    border-radius: 16px;
-    overflow: clip;
-  }
-  #ip-monitor-console .console-top {
-    display: flex;
-    align-items: center;
-    gap: 32px;
-    min-height: 64px;
-    padding: 0 max(100px, var(--gutter)) 0 var(--gutter);
-    background: var(--paper);
-    border-bottom: 1px solid var(--line);
-  }
-  #ip-monitor-console .console-brand { display: block; flex: none; width: auto; height: 32px; }
-  #ip-monitor-console .console-top nav { display: flex; flex-wrap: wrap; gap: 4px; }
-  #ip-monitor-console .console-top nav button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 36px;
-    padding: 7px 11px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    white-space: nowrap;
-    color: var(--muted);
-    font-weight: 500;
-  }
-  #ip-monitor-console .console-top nav button:hover,
-  #ip-monitor-console .console-top nav button[aria-current="page"] {
-    color: var(--ink);
-    background: var(--quiet);
-  }
-  #ip-monitor-console .console-main {
-    min-width: 0;
-    padding: 18px var(--gutter) 32px;
-  }
-  #ip-monitor-console .console-context {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-bottom: 20px;
-  }
-  #ip-monitor-console .console-demo {
-    padding: 3px 8px;
-    border: 1px solid var(--edge);
-    border-radius: 9999px;
-    background: var(--surface-soft);
-    color: var(--muted);
-    font-size: 11px;
-    white-space: nowrap;
-  }
-  #ip-monitor-console .console-clock {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  #ip-monitor-console .console-clock svg { width: 13px; height: 13px; }
-  #ip-monitor-console .page-heading {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 24px;
-  }
-  #ip-monitor-console h1 { font-size: 36px; font-weight: 600; line-height: 1.15; }
-  #ip-monitor-console .overview-hero {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    flex-wrap: wrap;
-    gap: 16px;
-    padding-block: 24px 30px;
-  }
-  #ip-monitor-console .overview-hero h1 { font-size: clamp(42px, 5.3vw, 56px); line-height: 1.09; }
-  #ip-monitor-console .overview-intro > p { margin-top: 13px; color: var(--muted); }
-  #ip-monitor-console .hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  #ip-monitor-console .hero-actions .action:not(.primary) { background: var(--quiet); border-color: transparent; }
-  #ip-monitor-console .hero-actions .action:not(.primary):hover { background: var(--edge); }
-  #ip-monitor-console h2 { font-size: 18px; font-weight: 600; }
-  #ip-monitor-console .page-heading p { margin-top: 8px; font-size: 13px; }
-  #ip-monitor-console .page-heading .node-actions { row-gap: 6px; }
-  #ip-monitor-console [data-page="detail"] .page-heading p { font-family: var(--mono); }
-  #ip-monitor-console .subtle { color: var(--muted); font-size: 12px; }
-  #ip-monitor-console .action {
-    display: inline-flex;
-    justify-content: center;
-    align-items: center;
-    gap: 6px;
-    min-height: 40px;
-    padding: 8px 14px;
-    background: var(--panel);
-    border: 1px solid var(--edge);
-    border-radius: 9999px;
-    white-space: nowrap;
-    font-weight: 500;
-  }
-  #ip-monitor-console .action:hover { background: var(--quiet); }
-  #ip-monitor-console .action.primary { color: #fff; background: var(--primary); border-color: var(--primary); padding-inline: 17px; }
-  #ip-monitor-console .action.primary:hover { background: var(--primary-active); }
-  #ip-monitor-console .text-action {
-    padding: 3px 0;
-    border: 0;
-    background: transparent;
-    text-align: left;
-    font-weight: 600;
-  }
-  #ip-monitor-console .text-action:hover { text-decoration: underline; text-underline-offset: 3px; }
-  #ip-monitor-console .inline-link { color: var(--link); }
-  #ip-monitor-console .surface {
-    background: var(--panel);
-    border: 1px solid var(--edge);
-    border-radius: 12px;
-  }
-  #ip-monitor-console .metrics {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0,1fr));
-    border-block: 1px solid var(--line);
-    margin-bottom: 28px;
-  }
-  #ip-monitor-console .metric { display: flex; align-items: baseline; justify-content: center; gap: 9px; padding: 14px 10px; }
-  #ip-monitor-console .metric + .metric { border-left: 1px solid var(--line); }
-  #ip-monitor-console .metric dt { color: var(--muted); font-size: 13px; }
-  #ip-monitor-console .metric dd { order: -1; font-size: 26px; font-weight: 500; letter-spacing: -.045em; line-height: 1.12; }
-  #ip-monitor-console .metric dd small { font-size: 13px; color: var(--muted); }
-  #ip-monitor-console .metric .num-alert { color: var(--danger); }
-  #ip-monitor-console .section-heading {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px 12px;
-    align-items: center;
-    flex-wrap: wrap;
-    padding: 14px 18px 12px;
-  }
-  #ip-monitor-console .surface + .surface { margin-top: 16px; }
-  #ip-monitor-console table { width: 100%; border-collapse: collapse; text-align: left; }
-  #ip-monitor-console th {
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 500;
-    background: var(--surface-soft);
-  }
-  #ip-monitor-console :is(th,td) { padding: 10px 7px; border-top: 1px solid var(--line); vertical-align: middle; }
-  #ip-monitor-console tr > :first-child { padding-left: 16px; }
-  #ip-monitor-console tr > :last-child { padding-right: 16px; }
-  #ip-monitor-console .target-table th[colspan] { padding-top: 6px; padding-bottom: 3px; }
-  #ip-monitor-console .target-table th[scope="colgroup"],
-  #ip-monitor-console .target-table thead tr:nth-child(2) th { text-align: left; }
-  #ip-monitor-console .target-table thead tr:nth-child(2) th { padding: 0 7px 7px; border-top: 0; }
-  #ip-monitor-console .target-table tr > :nth-child(4),
-  #ip-monitor-console .target-table thead tr:nth-child(2) th:nth-child(3) { border-left: 1px solid var(--line); padding-left: 10px; }
-  #ip-monitor-console .target-table thead tr:nth-child(2) th:last-child { border-left: none; }
-  #ip-monitor-console .target-table th[scope="colgroup"]:nth-child(3) { border-left: 1px solid var(--line); padding-left: 10px; }
-  #ip-monitor-console .target-table td:first-child, #ip-monitor-console .node-table td:first-child { min-width: 118px; }
-  #ip-monitor-console .node-table td:nth-child(2), #ip-monitor-console .node-table td:nth-child(3) {
-    overflow-wrap: anywhere;
-  }
-  #ip-monitor-console code.target-address { display: block; padding: 0; background: transparent; color: var(--muted); font-size: 11px; max-width: 100%; overflow-wrap: anywhere; }
-  #ip-monitor-console .target-table tbody tr[data-state="bad"] { background: #fffafb; }
-  #ip-monitor-console .target-table tbody tr:hover { background: #f7f9fc; }
-  #ip-monitor-console .probe {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-  #ip-monitor-console .probe svg { width: 12px; height: 12px; }
-  #ip-monitor-console .reachability-summary { display: flex; flex-wrap: wrap; gap: 2px 9px; color: var(--muted); font-size: 12px; }
-  #ip-monitor-console .reachability-summary > span { white-space: nowrap; }
-  #ip-monitor-console .ok { color: var(--success); }
-  #ip-monitor-console .bad { color: var(--danger); }
-  #ip-monitor-console .warn { color: var(--warning); }
-  #ip-monitor-console .quiet { color: var(--muted); }
-  #ip-monitor-console .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    width: fit-content;
-    padding: 4px 9px;
-    border-radius: 9999px;
-    font-size: 12px;
-    font-weight: 500;
-    white-space: nowrap;
-  }
-  #ip-monitor-console .badge svg { width: 12px; height: 12px; }
-  #ip-monitor-console .badge.ok { background: var(--success-soft); }
-  #ip-monitor-console .badge.bad { background: var(--danger-soft); }
-  #ip-monitor-console .badge.warn { background: var(--warning-soft); }
-  #ip-monitor-console .badge.quiet { background: var(--quiet); }
-  #ip-monitor-console .back { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 8px; }
-  #ip-monitor-console .evidence {
-    display: flex;
-    gap: 10px;
-    align-items: flex-start;
-    padding: 14px 16px;
-    border-radius: 12px;
-    border: 1px solid var(--line);
-    background: var(--surface-soft);
-    margin-bottom: 16px;
-  }
-  #ip-monitor-console .evidence[data-state="bad"] { background: var(--danger-soft); border-color: transparent; }
-  #ip-monitor-console .evidence[data-state="warn"] { background: var(--warning-soft); border-color: transparent; }
-  #ip-monitor-console .evidence[data-state="ok"] { background: var(--success-soft); border-color: transparent; }
-  #ip-monitor-console .evidence strong { font-weight: 600; }
-  #ip-monitor-console .evidence p { font-size: 13px; margin-top: 4px; color: var(--muted); }
-  #ip-monitor-console .evidence > svg { margin-top: 3px; }
-  #ip-monitor-console .rounds { padding: 0 16px 11px; }
-  #ip-monitor-console .round-row, #ip-monitor-console .round-axis {
-    display: grid;
-    grid-template-columns: 90px repeat(12, minmax(0,1fr));
-    gap: 4px;
-    align-items: center;
-  }
-  #ip-monitor-console .round-row + .round-row { margin-top: 5px; }
-  #ip-monitor-console .round-name { color: var(--muted); font-size: 11px; white-space: nowrap; }
-  #ip-monitor-console .round-block { height: 12px; border-radius: 3px; background: var(--quiet); }
-  #ip-monitor-console .round-block.ok { background: #9dd5b4; }
-  #ip-monitor-console .round-block.bad { background: #eb8e90; }
-  #ip-monitor-console .round-block.warn { background: #efc878; }
-  #ip-monitor-console .round-axis { margin-top: 5px; }
-  #ip-monitor-console .round-axis time { color: var(--muted); font-size: 11px; grid-column: span 3; }
-  #ip-monitor-console .round-axis time:first-child { grid-column: 2 / span 3; }
-  #ip-monitor-console .round-axis time:last-child { grid-column: 11 / -1; text-align: right; }
-  #ip-monitor-console .time-legend { display: flex; gap: 10px; flex-wrap: wrap; }
-  #ip-monitor-console .time-legend span { display: inline-flex; align-items: center; gap: 4px; }
-  #ip-monitor-console .time-legend b { width: 8px; height: 8px; }
-  #ip-monitor-console .console-dialog {
-    width: min(500px, calc(100% - 24px));
-    max-height: min(90%, 650px);
-    padding: 0;
-    color: var(--ink);
-    border: 1px solid var(--edge);
-    border-radius: 12px;
-    background: var(--panel);
-  }
-  #ip-monitor-console .console-dialog::backdrop { background: rgb(23 23 23 / 36%); }
-  #ip-monitor-console .dialog-head { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 17px 19px 13px; border-bottom: 1px solid var(--line); }
-  #ip-monitor-console .dialog-head p { margin-top: 3px; }
-  #ip-monitor-console .dialog-body { padding: 15px 19px 17px; }
-  #ip-monitor-console .dialog-body label { display: grid; gap: 6px; font-size: 13px; font-weight: 500; min-width: 0; }
-  #ip-monitor-console .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
-  #ip-monitor-console .full-field { grid-column: 1 / -1; }
-  #ip-monitor-console :is(input,textarea) {
-    width: 100%;
-    min-height: 44px;
-    padding: 10px 12px;
-    color: var(--ink);
-    background: var(--panel);
-    border: 1px solid var(--edge);
-    border-radius: 8px;
-  }
-  #ip-monitor-console .group-field { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
-  #ip-monitor-console .group-field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 500; }
-  #ip-monitor-console .group-options {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    min-height: 44px;
-    padding: 3px;
-    background: var(--surface-soft);
-    border: 1px solid var(--edge);
-    border-radius: 8px;
-  }
-  #ip-monitor-console .group-options input {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    clip-path: inset(50%);
-  }
-  #ip-monitor-console .group-options span {
-    display: grid;
-    place-items: center;
-    padding: 4px;
-    border-radius: 5px;
-    color: var(--muted);
-    text-align: center;
-    cursor: pointer;
-  }
-  #ip-monitor-console .group-options input:checked + span {
-    background: var(--primary);
-    color: #fff;
-  }
-  #ip-monitor-console .group-options input:focus-visible + span {
-    outline: 2px solid var(--link);
-    outline-offset: 1px;
-  }
-  #ip-monitor-console textarea {
-    min-height: 154px;
-    padding: 14px;
-    border-radius: 12px;
-    border-color: var(--terminal);
-    color: #fff;
-    background: var(--terminal);
-    resize: vertical;
-    font: 13px/1.5 var(--mono);
-    overflow-wrap: anywhere;
-  }
-  #ip-monitor-console .dialog-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 7px;
-    margin-top: 13px;
-  }
-  #ip-monitor-console .dialog-actions [role="status"] { margin-right: auto; }
-  #ip-monitor-console .install-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 10px; }
-  #ip-monitor-console .install-note { margin-top: 8px; }
-  #ip-monitor-console .install-scope { margin-bottom: 12px; }
-  #ip-monitor-console .install-scope code {
-    display: block;
-    margin-top: 4px;
-    padding: 0;
-    background: transparent;
-    color: var(--ink);
-    font-size: 12px;
-    overflow-wrap: anywhere;
-  }
-  #ip-monitor-console .short-command { min-height: 86px; }
-  #ip-monitor-console .node-actions { display: flex; flex-wrap: wrap; gap: 0 12px; }
-  #ip-monitor-console .node-actions button { white-space: nowrap; }
-  #ip-monitor-console .empty { padding: 15px 16px; color: var(--muted); }
-  #ip-monitor-console .mobile-label { display: none; }
-  @media (max-width: 690px) {
-    #ip-monitor-console .console-top {
-      align-items: flex-start;
-      flex-direction: column;
-      gap: 8px;
-      padding: 12px var(--gutter) 8px;
-    }
-    #ip-monitor-console .console-top nav button { font-size: 13px; }
-    #ip-monitor-console .console-context { margin-bottom: 14px; }
-    #ip-monitor-console .overview-hero { padding-block: 10px 22px; }
-    #ip-monitor-console .overview-hero h1 { font-size: 42px; }
-  }
-  @media (max-width: 550px) {
-    #ip-monitor-console { --gutter: 14px; }
-    #ip-monitor-console .console-top nav { gap: 2px; }
-    #ip-monitor-console .console-top nav button { padding-inline: 7px; font-size: 12px; }
-    #ip-monitor-console .console-top nav button svg { display: none; }
-    #ip-monitor-console .console-main { padding-block: 12px 20px; }
-    #ip-monitor-console h1 { font-size: 30px; }
-    #ip-monitor-console .overview-hero h1 { font-size: 35px; }
-    #ip-monitor-console .page-heading { margin-bottom: 16px; }
-    #ip-monitor-console .metrics { margin-bottom: 18px; }
-    #ip-monitor-console .metric { flex-direction: column; gap: 4px; align-items: center; padding: 9px 5px; }
-    #ip-monitor-console .metric dt { font-size: 11px; }
-    #ip-monitor-console .metric dd { font-size: 23px; }
-    #ip-monitor-console .metric dd small { font-size: 11px; }
-    #ip-monitor-console .section-heading { padding: 10px 12px; }
-    #ip-monitor-console table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    #ip-monitor-console table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; padding: 8px 10px; border-top: 1px solid var(--line); }
-    #ip-monitor-console table tbody tr td:nth-child(n),
-    #ip-monitor-console .target-table tbody tr td:nth-child(4) { padding: 4px 0; border: 0; }
-    #ip-monitor-console table td:first-child, #ip-monitor-console .target-table td:last-child, #ip-monitor-console .event-table td:last-child { grid-column: 1 / -1; }
-    #ip-monitor-console .node-table td:last-child { grid-column: 1 / -1; }
-    #ip-monitor-console .mobile-label { display: block; color: var(--muted); font-size: 11px; }
-    #ip-monitor-console .rounds { padding: 0 10px 10px; }
-    #ip-monitor-console .round-row, #ip-monitor-console .round-axis { grid-template-columns: 71px repeat(12, minmax(0,1fr)); gap: 2px; }
-  }
-  @media (pointer: coarse) {
-    #ip-monitor-console :is(.console-top nav button,.action,.text-action) { min-height: 44px; }
-  }
+/* ==========================================================================
+   链路观测 · 精工纸感 (Precision Paper) Design System
+   Crafted with Emil Kowalski's Design Engineering principles:
+   - Layered hairline ring-shadows over heavy solid borders
+   - Crisp tabular-nums & tightened display tracking
+   - Deliberate compositor-friendly motion with strict reduced-motion fallback
+   - Touch-safe hover gating & tactile press feedback
+   ========================================================================== */
 
-body { margin: 0; background: #fdfdfd; }
-#ip-monitor-console .console-shell { min-height: 100vh; border: 0; border-radius: 0; }
-#ip-monitor-console .console-main { max-width: 1280px; margin-inline: auto; }
-#ip-monitor-console .console-top { padding-right: var(--gutter); }
-#ip-monitor-console .account-actions { display: flex; gap: 12px; margin-left: auto; color: var(--muted); white-space: nowrap; }
-#ip-monitor-console .table-wide { overflow-x: auto; }
-#ip-monitor-console .data-place { overflow-wrap: anywhere; }
-#ip-monitor-console .history-bars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; }
-#ip-monitor-console .history-bars .round-block { min-width: 0; }
-#ip-monitor-console .round-block.insufficient { background: #8da1b9; }
-#ip-monitor-console .round-block.missing { background: transparent; border: 1px dashed #7e8a93; }
-#ip-monitor-console .history-labels { display: flex; justify-content: space-between; gap: 6px; margin-top: 5px; }
-#ip-monitor-console .history-labels time:only-child { margin-inline-start: auto; }
-#ip-monitor-console .history-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; list-style: none; padding: 0; margin: 0 0 9px; }
-#ip-monitor-console .history-legend li { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-#ip-monitor-console .history-legend .round-block { width: 10px; height: 10px; }
-#ip-monitor-console .history-detail .round-block { height: 28px; }
-#ip-monitor-console .history-detail .history-legend .round-block { height: 10px; }
-#ip-monitor-console .history-detail button.round-block { padding: 0; border: 1px solid transparent; }
-#ip-monitor-console .history-detail button.round-block.missing { border: 1px dashed #7e8a93; }
-#ip-monitor-console .history-detail button.round-block[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
-#ip-monitor-console .history-details { display: grid; gap: 6px; margin-top: 12px; padding: 12px; background: var(--surface-soft); border-radius: 8px; }
-#ip-monitor-console .history-details-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-#ip-monitor-console .history-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 6px 12px; }
-#ip-monitor-console .history-counts dt { color: var(--muted); font-size: 12px; }
-#ip-monitor-console .history-counts dd { font-weight: 600; }
-#ip-monitor-console .detail-grid { display: grid; gap: 16px; }
-#ip-monitor-console :is(.target-address, .page-heading .subtle) { overflow-wrap: anywhere; }
-#ip-monitor-console .login { width: min(100%, 420px); margin: clamp(40px, 9vw, 100px) auto; }
-#ip-monitor-console .login h1 { margin-bottom: 24px; }
-#ip-monitor-console form label { display: grid; gap: 6px; min-width: 0; }
-#ip-monitor-console .form-message { color: var(--danger); margin: 12px 0; overflow-wrap: anywhere; }
-#ip-monitor-console .form-message.status-success { color: var(--success); }
-#ip-monitor-console .form-message:empty { display: none; }
-#ip-monitor-console .action:disabled { opacity: .55; cursor: default; }
-#ip-monitor-console .form-fields { display: grid; gap: 12px; }
-#ip-monitor-console .dialog-body .token-field { margin-top: 12px; }
-#ip-monitor-console .row-label { display: block; }
-#ip-monitor-console .event-note { margin: 12px 0; color: var(--muted); }
-#ip-monitor-console .badge { max-width: 100%; white-space: normal; }
-#ip-monitor-console .address-plain { background: none; color: var(--muted); }
-@media (max-width: 690px) {
-  #ip-monitor-console .console-top { position: relative; padding-right: var(--gutter); }
-  #ip-monitor-console .account-actions { position: absolute; top: 14px; right: var(--gutter); }
-}
-#ip-monitor-console .reorder-name { display: flex; align-items: center; gap: 8px; }
-#ip-monitor-console .speed-path {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: 16px;
-  padding: 16px 20px;
-  margin-bottom: 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface-soft);
-}
-#ip-monitor-console .speed-path > div { display: grid; gap: 4px; overflow-wrap: anywhere; }
-#ip-monitor-console .speed-arrow { font-size: 22px; color: var(--muted); }
-#ip-monitor-console :is(.speed-form,.speed-results) { padding: 16px 20px; }
-#ip-monitor-console .speed-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px 16px; }
-#ip-monitor-console .speed-fields select {
-  min-width: 0;
-  min-height: 42px;
-  padding: 8px 10px;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: var(--paper);
-  color: var(--ink);
-  font: inherit;
-}
-#ip-monitor-console .speed-fields select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-#ip-monitor-console .speed-form [data-speed-help]:not(:empty) { margin-top: 10px; }
-#ip-monitor-console .speed-actions { display: flex; gap: 8px; margin-top: 14px; }
-#ip-monitor-console .speed-results header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-#ip-monitor-console .speed-results .form-message { white-space: pre-line; }
-#ip-monitor-console [data-speed-server-results] { margin-bottom: 12px; }
-#ip-monitor-console .speed-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }
-#ip-monitor-console .speed-metrics > div { padding: 12px 14px; background: var(--surface-soft); border-radius: 8px; }
-#ip-monitor-console .speed-metrics dt { color: var(--muted); }
-#ip-monitor-console .speed-metrics dd { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
-#ip-monitor-console .speed-metrics small { color: var(--muted); font-size: 12px; font-weight: 500; }
-#ip-monitor-console .speed-command { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; margin-bottom: 8px; }
-#ip-monitor-console .speed-command input { display: block; width: 100%; margin-top: 4px; font-family: var(--mono); }
-@media (max-width: 495px) {
-  #ip-monitor-console .speed-path { gap: 8px; }
-  #ip-monitor-console .speed-command { grid-template-columns: 1fr; }
-  #ip-monitor-console .speed-command button { justify-self: start; }
-}
-#ip-monitor-console .reorder-name > div { min-width: 0; }
-#ip-monitor-console .reorder-grip {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 28px;
-  height: 36px;
+html, body {
+  margin: 0;
   padding: 0;
+  min-height: 100dvh;
+  background: #fafafa;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#ip-monitor-console {
+  --paper: #fafafa;
+  --surface-soft: #f4f5f7;
+  --panel: #ffffff;
+  --ink: #111315;
+  --ink-2: #3b4048;
+  --muted: #68707a;
+  --ring: rgba(17, 24, 39, 0.08);
+  --line: rgba(17, 24, 39, 0.065);
+  --edge: rgba(17, 24, 39, 0.13);
+  --primary: #111315;
+  --primary-active: #262a30;
+  --link: #0969da;
+  --terminal: #14161a;
+  --success: #137347;
+  --success-soft: #e7f6ee;
+  --success-bar: #34b374;
+  --danger: #c42b37;
+  --danger-soft: #fdecee;
+  --danger-bar: #e55360;
+  --warning: #9a5b08;
+  --warning-soft: #fef4e2;
+  --warning-bar: #e5a535;
+  --quiet: #717882;
+  --quiet-soft: #eff1f4;
+  --shadow-card: 0 0 0 1px var(--ring), 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-control: 0 0 0 1px var(--ring), 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-dialog: 0 0 0 1px var(--ring), 0 24px 48px -12px rgba(17, 24, 39, 0.24);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --gutter: clamp(16px, 3vw, 32px);
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color-scheme: light;
+  color: var(--ink);
+  font: 400 14px/1.5 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+#ip-monitor-console *,
+#ip-monitor-console *::before,
+#ip-monitor-console *::after {
+  box-sizing: border-box;
+}
+
+#ip-monitor-console [hidden] { display: none !important; }
+#ip-monitor-console :is(h1, h2, h3, p, dl, dd, dt) { margin: 0; }
+#ip-monitor-console :is(h1, h2, h3) { font-family: inherit; }
+#ip-monitor-console :is(button, input, select, textarea) { font: inherit; }
+
+#ip-monitor-console :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+#ip-monitor-console button {
+  color: inherit;
+  cursor: pointer;
+}
+
+#ip-monitor-console :is(code, time, .mono, .num) {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   SHELL & STICKY TOP NAVIGATION
+   ========================================================================== */
+#ip-monitor-console .console-shell {
+  min-height: 100dvh;
+  background: var(--paper);
+}
+
+#ip-monitor-console .console-top {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(250, 250, 250, 0.86);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(12px) saturate(1.2);
+  border-bottom: 1px solid var(--line);
+}
+
+#ip-monitor-console .console-top-inner {
+  max-width: 1220px;
+  margin-inline: auto;
+  min-height: 56px;
+  padding: 8px var(--gutter);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+#ip-monitor-console .console-brand-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  flex-shrink: 0;
+  transition: opacity 150ms ease-out, transform 160ms var(--ease-out);
+}
+
+#ip-monitor-console .console-brand-btn:active {
+  transform: scale(0.97);
+}
+
+#ip-monitor-console .console-brand {
+  display: block;
+  flex: none;
+  width: auto;
+  height: 28px;
+}
+
+#ip-monitor-console .console-nav {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(17, 24, 39, 0.048);
+}
+
+#ip-monitor-console .nav-indicator {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px rgba(17, 24, 39, 0.06), 0 1px 2px rgba(17, 24, 39, 0.06);
+  pointer-events: none;
+  opacity: 0;
+}
+
+#ip-monitor-console .console-nav[data-measured] .nav-indicator {
+  opacity: 1;
+}
+
+#ip-monitor-console .console-nav[data-ready] .nav-indicator {
+  transition:
+    transform 220ms var(--ease-out),
+    width 220ms var(--ease-out),
+    opacity 150ms ease-out;
+}
+
+#ip-monitor-console .console-nav button {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  transition: color 150ms ease-out, transform 160ms var(--ease-out);
+}
+
+#ip-monitor-console .console-nav button[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console .console-nav button:hover {
+    color: var(--ink);
+  }
+}
+
+#ip-monitor-console .console-nav button:active {
+  transform: scale(0.97);
+}
+
+#ip-monitor-console .nav-badge {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+#ip-monitor-console .account-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+#ip-monitor-console .console-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--ring);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@keyframes lo-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+#ip-monitor-console .live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--success-bar);
+  flex-shrink: 0;
+  display: inline-block;
+  animation: lo-pulse 2.2s ease-in-out infinite;
+}
+
+#ip-monitor-console .live-dot.bad {
+  background: var(--danger-bar);
+}
+
+/* ==========================================================================
+   MAIN CANVAS & PAGE HEADINGS
+   ========================================================================== */
+#ip-monitor-console .console-main {
+  max-width: 1220px;
+  margin-inline: auto;
+  min-width: 0;
+  padding: 22px var(--gutter) 44px;
+}
+
+#ip-monitor-console .page-heading,
+#ip-monitor-console .overview-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 18px;
+}
+
+#ip-monitor-console h1 {
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+
+#ip-monitor-console h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+#ip-monitor-console .overview-intro > p,
+#ip-monitor-console .page-heading p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#ip-monitor-console [data-page="detail"] .page-heading p {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+#ip-monitor-console .subtle {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#ip-monitor-console .hero-actions,
+#ip-monitor-console .node-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#ip-monitor-console .node-actions button {
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   BUTTONS & ACTIONS
+   ========================================================================== */
+#ip-monitor-console .action {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 13px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-control);
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background-color 150ms ease-out,
+    color 150ms ease-out,
+    box-shadow 150ms ease-out,
+    transform 160ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console .action:hover:not(:disabled) {
+    background: var(--surface-soft);
+  }
+}
+
+#ip-monitor-console .action:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+#ip-monitor-console .action.primary {
+  color: #ffffff;
+  background: var(--primary);
+  box-shadow: 0 0 0 1px rgba(17, 19, 21, 0.9), 0 1px 3px rgba(17, 19, 21, 0.16);
+  padding-inline: 15px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console .action.primary:hover:not(:disabled) {
+    background: var(--primary-active);
+  }
+}
+
+#ip-monitor-console .action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#ip-monitor-console .text-action {
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 550;
+  transition: color 140ms ease-out, transform 160ms var(--ease-out);
+}
+
+#ip-monitor-console .account-actions .text-action {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console .text-action:hover {
+    color: var(--link);
+  }
+  #ip-monitor-console .account-actions .text-action:hover {
+    color: var(--ink);
+  }
+}
+
+#ip-monitor-console .text-action:active {
+  transform: scale(0.97);
+}
+
+#ip-monitor-console .back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* ==========================================================================
+   ALERT BANNER, KPI STRIP & SURFACES
+   ========================================================================== */
+#ip-monitor-console .alert-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background: #fff6f7;
+  box-shadow: 0 0 0 1px rgba(196, 43, 55, 0.18);
+}
+
+#ip-monitor-console .alert-banner-copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+#ip-monitor-console .alert-banner-copy strong {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+#ip-monitor-console .alert-banner-copy span {
+  color: var(--ink-2);
+}
+
+#ip-monitor-console .metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+#ip-monitor-console .metric {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+}
+
+#ip-monitor-console .metric dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+#ip-monitor-console .metric dd {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+#ip-monitor-console .metric dd small {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+
+#ip-monitor-console .metric .num-alert { color: var(--danger); }
+#ip-monitor-console .metric .num-ok { color: var(--success); }
+
+#ip-monitor-console .surface {
+  background: var(--panel);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+#ip-monitor-console .surface + .surface {
+  margin-top: 16px;
+}
+
+#ip-monitor-console .section-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* ==========================================================================
+   FILTER BAR & SEGMENTED CONTROLS
+   ========================================================================== */
+#ip-monitor-console .filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--line);
+  background: #fcfcfd;
+}
+
+#ip-monitor-console .seg-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(17, 24, 39, 0.05);
+}
+
+#ip-monitor-console .seg-btn {
+  height: 28px;
+  padding: 0 11px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  cursor: grab;
-  touch-action: none;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 150ms ease-out, color 150ms ease-out, transform 160ms var(--ease-out);
 }
-#ip-monitor-console .reorder-grip:hover { background: var(--surface-soft); }
-#ip-monitor-console .reorder-grip:active { cursor: grabbing; }
-#ip-monitor-console .grip-dots {
-  width: 12px;
-  height: 18px;
-  background: radial-gradient(circle, currentColor 1px, transparent 1.5px) 0 0 / 6px 6px;
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console .seg-btn:hover {
+    color: var(--ink);
+  }
 }
-#ip-monitor-console tr[data-dragging] { opacity: .45; }
-#ip-monitor-console tr[data-drop="before"] { box-shadow: inset 0 2px var(--link); }
-#ip-monitor-console tr[data-drop="after"] { box-shadow: inset 0 -2px var(--link); }
-#ip-monitor-console .dialog-body .check-field { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+
+#ip-monitor-console .seg-btn:active {
+  transform: scale(0.97);
+}
+
+#ip-monitor-console .seg-btn[aria-pressed="true"] {
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px rgba(17, 24, 39, 0.06), 0 1px 2px rgba(17, 24, 39, 0.08);
+}
+
+#ip-monitor-console .filter-search {
+  width: min(260px, 100%);
+  min-height: 32px;
+  padding: 5px 11px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+
+#ip-monitor-console .filter-search:focus-visible {
+  outline: none;
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.1);
+}
+
+/* ==========================================================================
+   TABLES, DUAL-REGION CHIPS & INLINE SPARKBARS
+   ========================================================================== */
+#ip-monitor-console .table-wide {
+  overflow-x: auto;
+}
+
+#ip-monitor-console table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+#ip-monitor-console th {
+  padding: 9px 12px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  background: #f8f9fb;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+#ip-monitor-console td {
+  padding: 12px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+#ip-monitor-console tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+#ip-monitor-console tr > :first-child { padding-left: 18px; }
+#ip-monitor-console tr > :last-child { padding-right: 18px; }
+
+#ip-monitor-console .target-table td:first-child,
+#ip-monitor-console .node-table td:first-child {
+  min-width: 150px;
+}
+
+#ip-monitor-console .node-table td:nth-child(2),
+#ip-monitor-console .node-table td:nth-child(3) {
+  overflow-wrap: anywhere;
+}
+
+#ip-monitor-console code.target-address,
+#ip-monitor-console span.target-address {
+  display: block;
+  margin-top: 2px;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+#ip-monitor-console tbody tr {
+  transition: background-color 140ms ease-out;
+}
+
+#ip-monitor-console .target-table tbody tr[data-state="bad"],
+#ip-monitor-console .event-table tbody tr[data-state="bad"] {
+  background: #fffafa;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console tbody tr:hover {
+    background: #f6f8fb;
+  }
+  #ip-monitor-console .target-table tbody tr[data-state="bad"]:hover,
+  #ip-monitor-console .event-table tbody tr[data-state="bad"]:hover {
+    background: #fff2f3;
+  }
+}
+
+#ip-monitor-console .dual-probes {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#ip-monitor-console .probe-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#ip-monitor-console .probe-chip.ok { background: var(--success-soft); color: var(--success); }
+#ip-monitor-console .probe-chip.warn { background: var(--warning-soft); color: var(--warning); }
+#ip-monitor-console .probe-chip.bad { background: var(--danger-soft); color: var(--danger); }
+#ip-monitor-console .probe-chip.quiet { background: var(--quiet-soft); color: var(--quiet); }
+
+#ip-monitor-console .probe {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#ip-monitor-console .reachability-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#ip-monitor-console .reachability-summary > span { white-space: nowrap; }
+
+#ip-monitor-console .ok { color: var(--success); }
+#ip-monitor-console .bad { color: var(--danger); }
+#ip-monitor-console .warn { color: var(--warning); }
+#ip-monitor-console .quiet { color: var(--muted); }
+
+#ip-monitor-console .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+#ip-monitor-console .badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+#ip-monitor-console .badge.ok { background: var(--success-soft); color: var(--success); }
+#ip-monitor-console .badge.bad { background: var(--danger-soft); color: var(--danger); }
+#ip-monitor-console .badge.warn { background: var(--warning-soft); color: var(--warning); }
+#ip-monitor-console .badge.quiet { background: var(--quiet-soft); color: var(--quiet); }
+
+/* Inline 12-round sparkbar in Overview table */
+#ip-monitor-console .spark-inline {
+  display: inline-grid;
+  grid-template-columns: repeat(12, 6px);
+  gap: 2.5px;
+  align-items: center;
+  vertical-align: middle;
+}
+
+#ip-monitor-console .spark-inline .round-block {
+  height: 14px;
+  border-radius: 2px;
+}
+
+/* Native CSP-safe progress meter (RTT / CPU / Memory / Disk) */
+#ip-monitor-console progress.meter {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 72px;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--quiet-soft);
+}
+
+#ip-monitor-console progress.meter::-webkit-progress-bar {
+  background: var(--quiet-soft);
+  border-radius: 999px;
+}
+
+#ip-monitor-console progress.meter::-webkit-progress-value {
+  background: var(--success-bar);
+  border-radius: 999px;
+  transition: width 220ms var(--ease-out);
+}
+
+#ip-monitor-console progress.meter::-moz-progress-bar {
+  background: var(--success-bar);
+  border-radius: 999px;
+}
+
+#ip-monitor-console progress.meter.warn::-webkit-progress-value { background: var(--warning-bar); }
+#ip-monitor-console progress.meter.warn::-moz-progress-bar { background: var(--warning-bar); }
+#ip-monitor-console progress.meter.bad::-webkit-progress-value { background: var(--danger-bar); }
+#ip-monitor-console progress.meter.bad::-moz-progress-bar { background: var(--danger-bar); }
+#ip-monitor-console progress.meter.accent::-webkit-progress-value { background: var(--link); }
+#ip-monitor-console progress.meter.accent::-moz-progress-bar { background: var(--link); }
+
+#ip-monitor-console .meter-cell {
+  min-width: 112px;
+  display: grid;
+  gap: 4px;
+}
+
+#ip-monitor-console .meter-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   DETAIL EVIDENCE & 12-ROUND TIMELINE
+   ========================================================================== */
+#ip-monitor-console .detail-grid {
+  display: grid;
+  gap: 16px;
+}
+
+#ip-monitor-console .evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  box-shadow: 0 0 0 1px var(--ring);
+}
+
+#ip-monitor-console .evidence[data-state="bad"] {
+  background: #fff5f6;
+  box-shadow: 0 0 0 1px rgba(196, 43, 55, 0.2);
+}
+
+#ip-monitor-console .evidence[data-state="warn"] {
+  background: #fffbf0;
+  box-shadow: 0 0 0 1px rgba(154, 91, 8, 0.2);
+}
+
+#ip-monitor-console .evidence[data-state="ok"] {
+  background: #f2fbf6;
+  box-shadow: 0 0 0 1px rgba(19, 115, 71, 0.18);
+}
+
+#ip-monitor-console .evidence-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#ip-monitor-console .evidence p {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+#ip-monitor-console .rounds {
+  padding: 14px 18px 18px;
+}
+
+#ip-monitor-console .history-bars {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 4px;
+}
+
+#ip-monitor-console .round-block {
+  height: 14px;
+  min-width: 0;
+  border-radius: 4px;
+  background: #cfd5dd;
+}
+
+#ip-monitor-console .round-block.ok { background: var(--success-bar); }
+#ip-monitor-console .round-block.bad { background: var(--danger-bar); }
+#ip-monitor-console .round-block.warn { background: var(--warning-bar); }
+#ip-monitor-console .round-block.insufficient { background: #94a3b8; }
+#ip-monitor-console .round-block.missing {
+  background: transparent;
+  border: 1px dashed #94a3b8;
+}
+
+#ip-monitor-console .history-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+#ip-monitor-console .history-labels time:only-child {
+  margin-inline-start: auto;
+}
+
+#ip-monitor-console .history-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 10px;
+}
+
+#ip-monitor-console .history-legend li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+#ip-monitor-console .history-legend .round-block {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+#ip-monitor-console .history-detail .round-block {
+  height: 28px;
+}
+
+#ip-monitor-console .history-detail .history-legend .round-block {
+  height: 10px;
+}
+
+#ip-monitor-console .history-detail button.round-block {
+  padding: 0;
+  border: 0;
+  transition: transform 160ms var(--ease-out), opacity 150ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console .history-detail button.round-block:hover {
+    transform: translateY(-1px);
+    opacity: 0.9;
+  }
+}
+
+#ip-monitor-console .history-detail button.round-block:active {
+  transform: scale(0.96);
+}
+
+#ip-monitor-console .history-detail button.round-block.missing {
+  border: 1px dashed #94a3b8;
+}
+
+#ip-monitor-console .history-detail button.round-block[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ink);
+}
+
+#ip-monitor-console .history-details {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 13px 15px;
+  background: var(--surface-soft);
+  border-radius: 10px;
+}
+
+#ip-monitor-console .history-details-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+#ip-monitor-console .history-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  gap: 8px 14px;
+}
+
+#ip-monitor-console .history-counts dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#ip-monitor-console .history-counts dd {
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+/* ==========================================================================
+   ROUTE FILTERS, HOP TABLE, CHANGE DIFFS & OVERVIEW FEED
+   ========================================================================== */
+#ip-monitor-console .route-filters {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+#ip-monitor-console [aria-label="目标详情"].route-filters,
+#ip-monitor-console .route-filters.speed-modes {
+  justify-content: flex-start;
+  margin-bottom: 16px;
+}
+
+#ip-monitor-console .route-filters .action[aria-pressed="true"] {
+  color: #ffffff;
+  background: var(--ink);
+  box-shadow: none;
+}
+
+#ip-monitor-console .route-probe-options {
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+#ip-monitor-console .action.route-probe-choice {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  min-height: 48px;
+  max-width: 100%;
+  padding: 7px 12px;
+  border-radius: 10px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#ip-monitor-console .route-probe-meta {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+#ip-monitor-console [aria-pressed="true"] .route-probe-meta {
+  color: inherit;
+  opacity: 0.82;
+}
+
+#ip-monitor-console .route-table {
+  overflow-wrap: anywhere;
+}
+
+#ip-monitor-console .route-change-log {
+  min-width: 0;
+}
+
+#ip-monitor-console .route-change-list {
+  display: grid;
+  gap: 10px;
+  padding: 14px 18px 18px;
+}
+
+#ip-monitor-console .route-change-record {
+  min-width: 0;
+  border: 1px solid var(--ring);
+  border-radius: 10px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+}
+
+#ip-monitor-console .route-change-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 54px;
+  padding: 10px 14px;
+  list-style: none;
+  cursor: pointer;
+  transition: background-color 140ms ease-out;
+}
+
+#ip-monitor-console .route-change-summary::-webkit-details-marker { display: none; }
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console .route-change-summary:hover {
+    background: var(--surface-soft);
+  }
+}
+
+#ip-monitor-console .route-change-summary[data-selected-route-change] {
+  background: var(--surface-soft);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+#ip-monitor-console .route-change-summary:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+#ip-monitor-console .route-change-event { display: grid; gap: 2px; min-width: 0; }
+#ip-monitor-console .route-change-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+
+#ip-monitor-console :is(.route-change-meta, .route-change-time, .route-change-egress time) {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#ip-monitor-console .route-change-time {
+  display: grid;
+  grid-template-columns: auto 10px;
+  align-items: center;
+  justify-items: end;
+  gap: 2px 10px;
+}
+
+#ip-monitor-console .route-change-time > :is(time, span:not(.route-change-chevron)) {
+  grid-column: 1;
+}
+
+#ip-monitor-console .route-change-chevron {
+  grid-area: 1 / 2 / span 2;
+  width: 7px;
+  height: 7px;
+  border-right: 1.6px solid var(--muted);
+  border-bottom: 1.6px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 200ms var(--ease-out);
+}
+
+#ip-monitor-console .route-change-record[open] .route-change-chevron {
+  transform: rotate(225deg);
+}
+
+#ip-monitor-console .route-change-comparison {
+  border-top: 1px solid var(--line);
+}
+
+#ip-monitor-console .route-change-comparison table {
+  table-layout: fixed;
+}
+
+#ip-monitor-console .route-change-ttl {
+  width: 96px;
+}
+
+#ip-monitor-console .route-change-comparison :is(th, td) {
+  padding: 10px 14px;
+  vertical-align: top;
+}
+
+#ip-monitor-console .route-change-comparison thead th {
+  border-top: 0;
+}
+
+#ip-monitor-console .route-change-comparison tbody th {
+  background: var(--panel);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#ip-monitor-console .route-change-comparison td.diff-before {
+  background: #fff7f8;
+}
+
+#ip-monitor-console .route-change-comparison td.diff-after {
+  background: #f3fcf6;
+  border-inline-start: 1px solid var(--line);
+}
+
+#ip-monitor-console .route-change-hop > code {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#ip-monitor-console .route-change-hop + .route-change-hop {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+#ip-monitor-console .route-change-hop dl {
+  display: grid;
+  gap: 2px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+#ip-monitor-console .route-change-hop dl > div {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 6px;
+}
+
+#ip-monitor-console .route-change-hop dt { color: var(--muted); }
+
+#ip-monitor-console .route-change-egress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) auto;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 11px 14px;
+  background: var(--surface-soft);
+}
+
+#ip-monitor-console .route-change-egress-ips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 7px;
+}
+
+#ip-monitor-console .route-feed {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#ip-monitor-console .route-feed-row {
+  display: grid;
+  grid-template-columns: minmax(112px, 0.9fr) minmax(0, 2fr) minmax(84px, 0.9fr) minmax(86px, 0.8fr) minmax(88px, 0.9fr) 14px;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 10px 18px;
+  overflow-wrap: anywhere;
+}
+
+#ip-monitor-console .route-feed-columns {
+  background: #f8f9fb;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+#ip-monitor-console .route-feed li + li {
+  border-top: 1px solid var(--line);
+}
+
+#ip-monitor-console .route-feed-entry {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  text-align: left;
+  font-size: 12.5px;
+  transition: background-color 140ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console .route-feed-entry:hover {
+    background: #f6f8fb;
+  }
+}
+
+#ip-monitor-console .route-feed-entry:focus-visible { outline-offset: -3px; }
+#ip-monitor-console .route-feed-entry strong { color: var(--ink); font-size: 13px; font-weight: 600; }
+#ip-monitor-console .route-feed-arrow { font-size: 17px; line-height: 1; }
+
+/* ==========================================================================
+   DIALOGS, FORMS & LOGIN CARD
+   ========================================================================== */
+#ip-monitor-console .console-dialog {
+  width: min(520px, calc(100% - 24px));
+  max-height: min(88dvh, 660px);
+  padding: 0;
+  color: var(--ink);
+  border: 0;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow-dialog);
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out),
+    overlay 200ms allow-discrete,
+    display 200ms allow-discrete;
+}
+
+@starting-style {
+  #ip-monitor-console .console-dialog[open] {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+}
+
+#ip-monitor-console .console-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.38);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  transition: background-color 180ms ease-out;
+}
+
+#ip-monitor-console .dialog-head {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 17px 20px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+#ip-monitor-console .dialog-head h2 {
+  font-size: 16px;
+}
+
+#ip-monitor-console .dialog-head p {
+  margin-top: 3px;
+}
+
+#ip-monitor-console .dialog-body {
+  padding: 16px 20px 20px;
+}
+
+#ip-monitor-console .dialog-body label,
+#ip-monitor-console form label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 0;
+}
+
+#ip-monitor-console .field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+#ip-monitor-console .full-field { grid-column: 1 / -1; }
+#ip-monitor-console .form-fields { display: grid; gap: 12px; }
+#ip-monitor-console .dialog-body .token-field { margin-top: 12px; }
+
+#ip-monitor-console :is(input, textarea, select) {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+
+#ip-monitor-console :is(input, textarea, select):focus-visible {
+  outline: none;
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.1);
+}
+
+#ip-monitor-console .group-field { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+#ip-monitor-console .group-field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 500; }
+
+#ip-monitor-console .group-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-height: 40px;
+  padding: 3px;
+  background: var(--surface-soft);
+  border: 1px solid var(--ring);
+  border-radius: 9px;
+}
+
+#ip-monitor-console .group-options input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  clip-path: inset(50%);
+}
+
+#ip-monitor-console .group-options span {
+  display: grid;
+  place-items: center;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+#ip-monitor-console .group-options input:checked + span {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+#ip-monitor-console .group-options input:focus-visible + span {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+
+#ip-monitor-console textarea {
+  min-height: 146px;
+  padding: 13px 14px;
+  border-radius: 10px;
+  border-color: var(--terminal);
+  color: #f3f4f6;
+  background: var(--terminal);
+  resize: vertical;
+  font: 12.5px/1.55 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+#ip-monitor-console .short-command { min-height: 86px; }
+
+#ip-monitor-console .dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+#ip-monitor-console .dialog-actions [role="status"] { margin-right: auto; }
+#ip-monitor-console .install-note { margin-top: 6px; }
+
+#ip-monitor-console .dialog-body .check-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
 #ip-monitor-console .check-field input {
   width: 16px;
   height: 16px;
@@ -534,129 +1401,221 @@ body { margin: 0; background: #fdfdfd; }
   flex: none;
   accent-color: var(--primary);
 }
+
 #ip-monitor-console .mail-events { column-gap: 10px; row-gap: 2px; }
-@media (max-width: 550px) {
-  #ip-monitor-console .account-actions { gap: 7px; font-size: 12px; }
-  #ip-monitor-console .console-brand { height: 28px; }
-  #ip-monitor-console .reorder-grip { width: 36px; height: 44px; }
+#ip-monitor-console .route-interval-options { row-gap: 4px; }
+#ip-monitor-console .route-interval-options span { min-height: 38px; }
+
+#ip-monitor-console .login {
+  width: min(100%, 400px);
+  margin: clamp(36px, 9vh, 96px) auto;
+  padding: 28px 26px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
 }
-#ip-monitor-console .route-filters { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-#ip-monitor-console [aria-label="目标详情"].route-filters { justify-content: flex-start; margin: 0 0 16px; }
-#ip-monitor-console .route-filters.speed-modes { justify-content: flex-start; margin-bottom: 16px; }
-#ip-monitor-console .route-filters .action[aria-pressed="true"] {
-  color: var(--panel);
-  background: var(--ink);
-  border-color: var(--ink);
-}
-#ip-monitor-console .route-probe-options { gap: 6px 8px; min-width: 0; }
-#ip-monitor-console .action.route-probe-choice {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
-  min-height: 54px;
-  max-width: 100%;
-  border-radius: 12px;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-#ip-monitor-console .route-probe-meta { color: var(--muted); font-size: 11px; font-weight: 400; }
-#ip-monitor-console [aria-pressed="true"] .route-probe-meta { color: inherit; opacity: .85; }
-#ip-monitor-console .route-table { overflow-wrap: anywhere; }
-#ip-monitor-console .route-change-log { min-width: 0; }
-#ip-monitor-console .route-change-list {
-  display: grid;
-  gap: 9px;
-  padding: 0 clamp(8px, 2vw, 16px) clamp(8px, 2vw, 16px);
-}
-#ip-monitor-console .route-change-record {
-  min-width: 0;
-  border: 1px solid var(--edge);
-  border-radius: 12px;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-#ip-monitor-console .route-change-summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+
+#ip-monitor-console .login-head {
+  display: flex;
   align-items: center;
-  gap: 8px 14px;
-  min-height: 58px;
-  padding: 10px 14px;
-  list-style: none;
-  cursor: pointer;
+  gap: 12px;
+  margin-bottom: 20px;
 }
-#ip-monitor-console .route-change-summary::-webkit-details-marker { display: none; }
-#ip-monitor-console .route-change-summary:hover,
-#ip-monitor-console .route-change-summary[data-selected-route-change] { background: var(--surface-soft); }
-#ip-monitor-console .route-change-summary[data-selected-route-change] { box-shadow: inset 0 0 0 1px var(--edge); }
-#ip-monitor-console .route-change-summary:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-#ip-monitor-console .route-change-event { display: grid; gap: 2px; min-width: 0; }
-#ip-monitor-console .route-change-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; }
-#ip-monitor-console :is(.route-change-meta, .route-change-time, .route-change-egress time) {
+
+#ip-monitor-console .login-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+
+#ip-monitor-console .login h1 {
+  font-size: 20px;
+}
+
+#ip-monitor-console .form-message {
+  color: var(--danger);
+  margin: 10px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+#ip-monitor-console .notice-banner {
+  padding: 10px 14px;
+  margin: 0 0 16px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+}
+
+#ip-monitor-console .form-message.status-success {
+  color: var(--success);
+}
+
+#ip-monitor-console .notice-banner.status-success {
+  background: var(--success-soft);
+}
+
+#ip-monitor-console .form-message:empty { display: none; }
+
+/* ==========================================================================
+   SPEED TEST, NODE DETAILS & DRAG REORDER
+   ========================================================================== */
+#ip-monitor-console .speed-path {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+}
+
+#ip-monitor-console .speed-path > div {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+#ip-monitor-console .speed-path > div:last-child {
+  text-align: right;
+}
+
+#ip-monitor-console .speed-arrow {
+  font-size: 20px;
+  color: var(--muted);
+}
+
+#ip-monitor-console :is(.speed-form, .speed-results) {
+  padding: 18px 20px;
+}
+
+#ip-monitor-console .speed-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 12px 16px;
+}
+
+#ip-monitor-console .speed-form [data-speed-help]:not(:empty) {
+  margin-top: 10px;
+}
+
+#ip-monitor-console .speed-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+#ip-monitor-console .speed-results header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+#ip-monitor-console .speed-results .form-message { white-space: pre-line; }
+#ip-monitor-console [data-speed-server-results] { margin-bottom: 12px; }
+
+#ip-monitor-console .speed-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 12px;
+}
+
+#ip-monitor-console .speed-metrics > div {
+  padding: 14px 16px;
+  background: var(--surface-soft);
+  border-radius: 10px;
+}
+
+#ip-monitor-console .speed-metrics dt {
   color: var(--muted);
   font-size: 12px;
 }
-#ip-monitor-console .route-change-time {
-  display: grid;
-  grid-template-columns: auto 8px;
-  align-items: center;
-  justify-items: end;
-  gap: 2px 10px;
-}
-#ip-monitor-console .route-change-time > :is(time, span:not(.route-change-chevron)) { grid-column: 1; }
-#ip-monitor-console .route-change-chevron {
-  grid-area: 1 / 2 / span 2;
-  width: 7px;
-  height: 7px;
-  border-right: 1.5px solid var(--muted);
-  border-bottom: 1.5px solid var(--muted);
-  transform: rotate(45deg);
-}
-#ip-monitor-console .route-change-record[open] .route-change-chevron { transform: rotate(225deg); }
-#ip-monitor-console .route-change-comparison { border-top: 1px solid var(--line); }
-#ip-monitor-console .route-change-comparison table { table-layout: fixed; }
-#ip-monitor-console .route-change-ttl { width: clamp(52px, 12vw, 72px); }
-#ip-monitor-console .route-change-comparison :is(th, td) { padding: 9px 14px; vertical-align: top; }
-#ip-monitor-console .route-change-comparison thead th { border-top: 0; }
-#ip-monitor-console .route-change-comparison tbody th { background: var(--panel); font-weight: 600; }
-#ip-monitor-console .route-change-comparison tr > :last-child { border-inline-start: 1px solid var(--line); }
-#ip-monitor-console .route-change-hop > code { font-size: 13px; font-weight: 600; }
-#ip-monitor-console .route-change-hop + .route-change-hop {
-  margin-top: 7px;
-  padding-top: 7px;
-  border-top: 1px solid var(--line);
-}
-#ip-monitor-console .route-change-hop dl { display: grid; gap: 2px; margin-top: 4px; font-size: 12px; }
-#ip-monitor-console .route-change-hop dl > div { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 6px; }
-#ip-monitor-console .route-change-hop dt { color: var(--muted); }
-#ip-monitor-console .route-change-egress {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) auto;
-  align-items: center;
-  gap: 6px 14px;
-  padding: 10px 14px;
-}
-#ip-monitor-console .route-change-egress-ips { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 7px; }
-@media (max-width: 550px) {
-  #ip-monitor-console .route-change-summary,
-  #ip-monitor-console .route-change-egress { padding-inline: 9px; }
-  #ip-monitor-console .route-change-comparison thead { position: static; width: auto; height: auto; clip-path: none; overflow: visible; }
-  #ip-monitor-console .route-change-comparison tbody tr { display: table-row; padding: 0; border-top: 0; }
-  #ip-monitor-console .route-change-comparison th,
-  #ip-monitor-console .route-change-comparison tbody tr td:nth-child(n) { padding: 7px 6px; }
-  #ip-monitor-console .route-change-comparison tbody tr td:nth-child(n) { border-top: 1px solid var(--line); }
-  #ip-monitor-console .route-change-comparison tbody tr td:last-child { border-inline-start: 1px solid var(--line); }
-  #ip-monitor-console .route-change-comparison tbody th,
-  #ip-monitor-console .route-change-hop > code { font-size: 11px; }
-  #ip-monitor-console .route-change-hop dl > div { display: block; }
-  #ip-monitor-console .route-change-egress { grid-template-columns: minmax(0, 1fr) auto; }
-  #ip-monitor-console .route-change-egress-ips { grid-column: 1 / -1; grid-row: 2; }
-  #ip-monitor-console .route-change-egress time { grid-column: 2; grid-row: 1; }
+
+#ip-monitor-console .speed-metrics dd {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
 }
 
-#ip-monitor-console .update-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
+#ip-monitor-console .speed-metrics small {
+  font-family: inherit;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+#ip-monitor-console .speed-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+#ip-monitor-console .speed-command input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  font-family: var(--mono);
+  background: var(--terminal);
+  color: #f3f4f6;
+  border-color: var(--terminal);
+}
+
+#ip-monitor-console .reorder-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#ip-monitor-console .reorder-name > div { min-width: 0; }
+
+#ip-monitor-console .reorder-grip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  transition: background-color 140ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console .reorder-grip:hover { background: var(--surface-soft); }
+}
+
+#ip-monitor-console .reorder-grip:active { cursor: grabbing; }
+
+#ip-monitor-console .grip-dots {
+  width: 12px;
+  height: 18px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.5px) 0 0 / 6px 6px;
+}
+
+#ip-monitor-console tr[data-dragging] { opacity: 0.45; }
+#ip-monitor-console tr[data-drop="before"] { box-shadow: inset 0 2px var(--link); }
+#ip-monitor-console tr[data-drop="after"] { box-shadow: inset 0 -2px var(--link); }
+
+#ip-monitor-console .update-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 5px;
+}
 
 #ip-monitor-console .node-detail-facts {
   display: grid;
@@ -664,57 +1623,64 @@ body { margin: 0; background: #fdfdfd; }
   gap: 10px 14px;
   overflow-wrap: anywhere;
 }
+
 #ip-monitor-console .node-detail-facts dt { color: var(--muted); font-size: 12px; }
-#ip-monitor-console .node-detail-facts dd { margin-top: 3px; }
-#ip-monitor-console .node-detail-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-#ip-monitor-console .node-detail-section h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
-#ip-monitor-console .node-detail-section p + dl { margin-top: 8px; }
+#ip-monitor-console .node-detail-facts dd { margin-top: 3px; font-weight: 500; }
 
-#ip-monitor-console .route-interval-options { row-gap: 4px; }
-#ip-monitor-console .route-interval-options span { min-height: 42px; }
-
-#ip-monitor-console .route-overview-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+#ip-monitor-console .node-detail-section {
+  margin-top: 14px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
 }
-#ip-monitor-console .route-overview-metrics > div { padding: 12px 18px 15px; }
-#ip-monitor-console .route-overview-metrics > div + div { border-inline-start: 1px solid var(--line); }
-#ip-monitor-console .route-overview-metrics :is(dt, small) { color: var(--muted); font-size: 12px; font-weight: 400; }
-#ip-monitor-console .route-overview-metrics dd { margin-top: 4px; font-size: 24px; font-weight: 600; line-height: 1.25; }
-#ip-monitor-console .route-overview-metrics .route-overview-time { font-size: 19px; font-variant-numeric: tabular-nums; }
-#ip-monitor-console .route-overview-time small { display: inline-block; }
-#ip-monitor-console .route-feed { margin: 0; padding: 0; list-style: none; }
-#ip-monitor-console .route-feed-row {
+
+#ip-monitor-console .node-detail-section h3 {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+#ip-monitor-console .node-detail-section p + dl,
+#ip-monitor-console .node-resource-bars {
+  margin-top: 10px;
   display: grid;
-  grid-template-columns: minmax(105px, .9fr) minmax(0, 2.3fr) minmax(75px, .85fr) minmax(74px, .75fr) minmax(75px, .8fr) 12px;
-  gap: 6px 10px;
-  align-items: center;
-  padding: 9px 18px;
-  overflow-wrap: anywhere;
+  gap: 10px;
 }
-#ip-monitor-console .route-feed-columns { border-top: 1px solid var(--line); background: var(--surface-soft); color: var(--muted); font-size: 12px; }
-#ip-monitor-console .route-feed li + li { border-top: 1px solid var(--line); }
-#ip-monitor-console .route-feed-entry {
-  width: 100%;
-  min-height: 46px;
-  border: 0;
+
+#ip-monitor-console .empty {
+  padding: 20px 18px;
   color: var(--muted);
-  background: transparent;
-  text-align: left;
-  font-size: 12px;
+  font-size: 13px;
 }
-#ip-monitor-console .route-feed li:last-child .route-feed-entry { border-radius: 0 0 11px 11px; }
-#ip-monitor-console .route-feed-entry:hover { background: var(--surface-soft); }
-#ip-monitor-console .route-feed-entry:focus-visible { outline-offset: -3px; }
-#ip-monitor-console .route-feed-entry strong { color: var(--ink); font-size: 13px; font-weight: 600; }
-#ip-monitor-console .route-feed-arrow { font-size: 18px; line-height: 1; }
-@media (max-width: 730px) {
+
+#ip-monitor-console .mobile-label { display: none; }
+
+/* ==========================================================================
+   RESPONSIVE & REDUCED MOTION
+   ========================================================================== */
+@media (max-width: 900px) {
+  #ip-monitor-console .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #ip-monitor-console .console-clock {
+    display: none;
+  }
+}
+
+@media (max-width: 740px) {
+  #ip-monitor-console .console-top-inner {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  #ip-monitor-console .console-nav {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
   #ip-monitor-console .route-feed-columns { display: none; }
   #ip-monitor-console .route-feed-entry {
-    grid-template: "target target target arrow" "at probe direction hops" / minmax(80px, 1fr) minmax(56px, 1fr) minmax(63px, .85fr) minmax(42px, .75fr);
+    grid-template: "target target target arrow" "at probe direction hops" / minmax(80px, 1fr) minmax(56px, 1fr) minmax(63px, 0.85fr) minmax(42px, 0.75fr);
   }
-  #ip-monitor-console .route-feed li:first-child { border-top: 1px solid var(--line); }
   #ip-monitor-console .route-feed-entry > :nth-child(1) { grid-area: at; }
   #ip-monitor-console .route-feed-entry > strong { grid-area: target; }
   #ip-monitor-console .route-feed-entry > :nth-child(3) { grid-area: probe; }
@@ -722,12 +1688,99 @@ body { margin: 0; background: #fdfdfd; }
   #ip-monitor-console .route-feed-entry > :nth-child(5) { grid-area: hops; }
   #ip-monitor-console .route-feed-entry > .route-feed-arrow { grid-area: arrow; justify-self: end; }
 }
-@media (max-width: 430px) {
-  #ip-monitor-console .route-overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #ip-monitor-console .route-overview-metrics > div { padding-inline: 12px; }
-  #ip-monitor-console .route-overview-metrics > div:last-child { grid-column: 1 / -1; border-inline-start: 0; border-top: 1px solid var(--line); }
-  #ip-monitor-console .route-feed-entry {
-    grid-template: "target target arrow" "at at at" "probe direction hops" / minmax(62px, 1fr) minmax(61px, 1fr) minmax(48px, .8fr);
-    padding-inline: 12px;
+
+@media (max-width: 560px) {
+  #ip-monitor-console { --gutter: 14px; }
+  #ip-monitor-console h1 { font-size: 21px; }
+  #ip-monitor-console .console-brand { height: 24px; }
+  #ip-monitor-console .account-actions { gap: 8px; font-size: 12px; }
+  #ip-monitor-console .metric { padding: 12px 13px; }
+  #ip-monitor-console .metric dd { font-size: 22px; }
+  #ip-monitor-console .section-heading { padding: 12px 14px; }
+  #ip-monitor-console .field-grid { grid-template-columns: 1fr; }
+  #ip-monitor-console .speed-path { gap: 8px; padding: 13px 14px; }
+  #ip-monitor-console .speed-command { grid-template-columns: 1fr; }
+  #ip-monitor-console .speed-command button { justify-self: start; }
+
+  #ip-monitor-console table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  #ip-monitor-console table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 10px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--line);
+  }
+  #ip-monitor-console table tbody tr td:nth-child(n) {
+    padding: 4px 0;
+    border: 0;
+  }
+  #ip-monitor-console table td:first-child,
+  #ip-monitor-console .target-table td:last-child,
+  #ip-monitor-console .event-table td:last-child,
+  #ip-monitor-console .node-table td:last-child {
+    grid-column: 1 / -1;
+  }
+  #ip-monitor-console .mobile-label {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+    margin-bottom: 2px;
+  }
+  #ip-monitor-console .rounds { padding: 12px 14px 14px; }
+  #ip-monitor-console .route-change-list { padding: 12px 14px 14px; }
+  #ip-monitor-console .route-change-comparison thead {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    overflow: visible;
+  }
+  #ip-monitor-console .route-change-comparison tbody tr {
+    display: table-row;
+    padding: 0;
+    border-top: 0;
+  }
+  #ip-monitor-console .route-change-comparison th,
+  #ip-monitor-console .route-change-comparison tbody tr td:nth-child(n) {
+    padding: 7px 8px;
+  }
+  #ip-monitor-console .route-change-comparison tbody tr td:nth-child(n) {
+    border-top: 1px solid var(--line);
+  }
+  #ip-monitor-console .route-change-comparison tbody th,
+  #ip-monitor-console .route-change-hop > code {
+    font-size: 11.5px;
+  }
+  #ip-monitor-console .route-change-hop dl > div { display: block; }
+  #ip-monitor-console .route-change-egress { grid-template-columns: minmax(0, 1fr) auto; }
+  #ip-monitor-console .route-change-egress-ips { grid-column: 1 / -1; grid-row: 2; }
+  #ip-monitor-console .route-change-egress time { grid-column: 2; grid-row: 1; }
+  #ip-monitor-console .reorder-grip { width: 34px; height: 42px; }
+}
+
+@media (pointer: coarse) {
+  #ip-monitor-console :is(.console-nav button, .action, .text-action, .seg-btn) {
+    min-height: 40px;
+  }
+  #ip-monitor-console :is(input, select, textarea) {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #ip-monitor-console .console-nav[data-ready] .nav-indicator,
+  #ip-monitor-console .console-dialog,
+  #ip-monitor-console .route-change-chevron,
+  #ip-monitor-console progress.meter::-webkit-progress-value {
+    transition: none;
+  }
+  #ip-monitor-console .live-dot {
+    animation: none;
   }
 }
