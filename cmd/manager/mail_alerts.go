@@ -95,11 +95,10 @@ func (s *server) evaluateProbeAvailability(now time.Time) {
 		next.Nodes[id] = node
 	}
 	if changed {
-		if err := writeState(s.filename, next); err != nil {
+		if err := s.persistSync(next); err != nil {
 			log.Printf("save probe availability: %v", err)
 			return
 		}
-		s.state = next
 	}
 }
 

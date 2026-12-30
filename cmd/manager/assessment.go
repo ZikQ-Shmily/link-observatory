@@ -282,11 +282,10 @@ func (s *server) evaluateClosedWindows(now time.Time) {
 		}
 		next.Events = slices.Delete(next.Events, index, index+1)
 	}
-	if err := writeState(s.filename, next); err != nil {
+	if err := s.commitDirty(next); err != nil {
 		log.Printf("save evaluation: %v", err)
 		return
 	}
-	s.state = next
 }
 
 func recordWindow(state *diskState, target *targetRecord, evidence windowEvidence, window, step int64) string {

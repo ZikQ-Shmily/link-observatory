@@ -10,6 +10,7 @@ services:
       DATA_DIR: /data
       RELEASE_URL: "${RELEASE_URL:-}"
       INSTALL_SHA256: "${INSTALL_SHA256:-}"
+      TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
     volumes:
       - monitor-data:/data
     read_only: true

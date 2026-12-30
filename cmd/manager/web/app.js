@@ -10,18 +10,20 @@ const clockTime = root.querySelector("[data-clock-time]");
 const accountActions = root.querySelector("[data-account-actions]");
 const dialog = root.querySelector("[data-dialog]");
 const notice = root.querySelector("[data-notice]");
-const state = { signedIn: false, view: "overview", previous: "overview", targetID: "", roundAt: "", targetFilter: "all", targetQuery: "", data: null };
+const state = { signedIn: false, view: "overview", previous: "overview", targetID: "", roundAt: "", historySpan: 12, targetFilter: "all", targetQuery: "", data: null };
 const dateOptions = { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" };
 const dateFormat = new Intl.DateTimeFormat("zh-CN", dateOptions);
 const clockFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const roundDateFormat = new Intl.DateTimeFormat("zh-CN", { ...dateOptions, year: "numeric" });
-const historySize = 12;
+const overviewHistorySize = 12;
+const historySpans = [12, 48, 144];
 const mainViews = ["overview", "targets", "nodes", "speed", "events"];
 const observedTasks = new Map();
 let routeView = { panel: "connectivity", probe: "", direction: "out", family: 4, changeKey: "", openChangeKey: null, focusChange: false, data: null, error: "" };
 let rowDrag = null;
 let reorderPending = false;
 let lastNavRect = null;
+let lastStateSignature = "";
 
 const mailEvents = [
   ["probe_status", "探针状态"], ["tcp_status", "TCPing 状态"],
@@ -133,13 +135,13 @@ function averageTargetRTT(target) {
   return '<span class="mono">' + avg.toFixed(1) + " ms</span>";
 }
 function overviewSpark(target) {
-  const rounds = recentRounds(target);
-  const missing = '<span class="round-block missing" aria-hidden="true"></span>'.repeat(historySize - rounds.length);
+  const rounds = recentRounds(target, overviewHistorySize);
+  const missing = '<span class="round-block missing" aria-hidden="true"></span>'.repeat(Math.max(0, overviewHistorySize - rounds.length));
   const blocks = rounds.map(round => {
     const [color, status] = roundStatus(round);
     return '<span class="round-block ' + color + '" title="' + escape(time(round.at, roundDateFormat) + " · " + status) + '"></span>';
   }).join("");
-  return '<span class="spark-inline" aria-label="最近 ' + historySize + ' 轮状态">' + missing + blocks + "</span>";
+  return '<span class="spark-inline" aria-label="最近 ' + overviewHistorySize + ' 轮状态">' + missing + blocks + "</span>";
 }
 function filteredTargets() {
   const query = state.targetQuery.trim().toLowerCase();
@@ -182,8 +184,8 @@ function targetTable(editable = true) {
     '<div class="section-heading"><h2>目标可达性矩阵</h2><span class="subtle">陆 = 大陆观测 · 外 = 境外观测 · 点击目标查看路由</span></div>';
   return table("监测目标", headers, rows, "target-table", header);
 }
-function recentRounds(target) {
-  return (target.history ?? []).slice(-historySize);
+function recentRounds(target, span = state.historySpan) {
+  return (target.history ?? []).slice(-span);
 }
 function roundStatus(round) {
   if (round.sampled === false) return ["missing", "未收到结果"];
@@ -195,15 +197,20 @@ function historyLegend() {
   return '<ul class="history-legend subtle" aria-label="探测历史图例">' + items.map(([color, label]) =>
     '<li><span class="round-block ' + color + '" aria-hidden="true"></span>' + escape(label) + "</li>").join("") + "</ul>";
 }
-function roundMarks(rounds, selectedAt) {
-  const missing = '<span class="round-block missing" aria-hidden="true"></span>'.repeat(historySize - rounds.length);
+function historySpanControls() {
+  return '<div class="seg-group" role="group" aria-label="历史轮次范围">' + historySpans.map(span =>
+    '<button type="button" class="seg-btn" data-action="history-span" data-id="' + span + '" aria-pressed="' +
+    (state.historySpan === span) + '">' + span + " 轮</button>").join("") + "</div>";
+}
+function roundMarks(rounds, selectedAt, span = state.historySpan) {
+  const missing = '<span class="round-block missing" aria-hidden="true"></span>'.repeat(Math.max(0, span - rounds.length));
   const blocks = rounds.map(round => {
     const [color, status] = roundStatus(round);
     const label = escape(time(round.at, roundDateFormat) + " · " + status);
     return '<button type="button" class="round-block ' + color + '" data-action="round-detail" data-id="' + escape(round.at) +
       '" aria-pressed="' + (round.at === selectedAt) + '" title="' + label + '" aria-label="' + label + '"></button>';
   }).join("");
-  return '<div class="history-bars" role="group" aria-label="最近探测轮次">' + missing + blocks + "</div>";
+  return '<div class="history-bars" data-span="' + span + '" role="group" aria-label="最近 ' + span + ' 轮探测">' + missing + blocks + "</div>";
 }
 function historyAxis(times) {
   if (!times.length) return "";
@@ -530,7 +537,8 @@ function connectivity(target) {
     '</span><span class="probe-chip mono ' + oIcmp.color + '">外 ICMP ' + oIcmp.text + "</span></span></div></div>";
   return '<div class="detail-grid">' + summary +
     table("探测节点", ["探针", "运营商", "地区", "TCPing", "ICMP", "延迟分布", "观测时间（北京时间）", "节点连接"], rows, "node-table") +
-    '<section class="surface"><div class="section-heading"><h2>最近探测轮次</h2><span class="subtle">点击任意轮次查看协议明细 · 北京时间</span></div>' +
+    '<section class="surface"><div class="section-heading"><div><h2>最近探测轮次</h2><p class="subtle">已记录 ' +
+    escape((target.history ?? []).length) + " 轮 · 点击任意轮次查看协议明细 · 北京时间</p></div>" + historySpanControls() + "</div>" +
     detailHistory(target) + "</section></div>";
 }
 function nodeResourceSummary(node) {
@@ -748,6 +756,7 @@ function restorePage() {
     state.previous = mainViews.includes(page.previous) ? page.previous : "targets";
     state.targetID = page.targetID;
     state.roundAt = typeof page.roundAt === "string" ? page.roundAt : "";
+    if (historySpans.includes(page.historySpan)) state.historySpan = page.historySpan;
     if (["connectivity", "routes", "changes"].includes(page.panel)) routeView.panel = page.panel;
     if (typeof page.probe === "string") routeView.probe = page.probe;
     if (page.direction === "back") routeView.direction = "back";
@@ -757,9 +766,9 @@ function restorePage() {
   }
 }
 function rememberPage() {
-  const { view, previous, targetID, roundAt } = state;
+  const { view, previous, targetID, roundAt, historySpan } = state;
   const { panel, probe, direction, family, changeKey, openChangeKey } = routeView;
-  const page = view === "detail" ? { view, previous, targetID, roundAt, panel, probe, direction, family, changeKey, openChangeKey } : { view };
+  const page = view === "detail" ? { view, previous, targetID, roundAt, historySpan, panel, probe, direction, family, changeKey, openChangeKey } : { view };
   window.history.replaceState({ ...window.history.state, linkObservatoryPage: page }, "");
 }
 function navigate(view) {
@@ -1176,6 +1185,7 @@ function showLogin(text = "", success = false) {
   latestRouteLoad++;
   state.signedIn = false;
   state.data = null;
+  lastStateSignature = "";
   resetSpeed();
   observedTasks.clear();
   routeView.data = null;
@@ -1184,12 +1194,16 @@ function showLogin(text = "", success = false) {
   message(text, success);
   content.querySelector('[name="password"]').focus();
 }
-async function refresh() {
+async function refresh(background = false) {
   const request = ++latestRefresh;
   try {
     const data = await api(state.view === "nodes" ? "state?probe_version=1" : "state");
     if (request !== latestRefresh || rowDrag || reorderPending) return;
-    state.data = { ...data, nodes: data.nodes ?? [], targets: data.targets ?? [], events: data.events ?? [] };
+    const nextData = { ...data, nodes: data.nodes ?? [], targets: data.targets ?? [], events: data.events ?? [] };
+    const signature = JSON.stringify(nextData);
+    const unchanged = background && state.signedIn && signature === lastStateSignature;
+    state.data = nextData;
+    lastStateSignature = signature;
     for (const node of state.data.nodes) observeTask("node-update", node.id, node.update);
     state.signedIn = true;
     message();
@@ -1198,7 +1212,7 @@ async function refresh() {
       navigate("targets");
       return;
     }
-    render();
+    if (!unchanged) render();
     if (state.view === "detail" && routeView.panel !== "connectivity") await loadRoutes(state.targetID);
     syncUpdateDialog();
     syncNodeDetails();
@@ -1295,6 +1309,15 @@ root.addEventListener("click", async event => {
   if (action === "target-filter") {
     state.targetFilter = id;
     render();
+    return;
+  }
+  if (action === "history-span") {
+    const span = Number(id);
+    if (historySpans.includes(span)) {
+      state.historySpan = span;
+      rememberPage();
+      render();
+    }
     return;
   }
   const target = state.data?.targets.find(target => target.id === id);
@@ -1544,5 +1567,5 @@ window.setInterval(() => {
   if (state.signedIn && !document.hidden) syncClock();
 }, 1000);
 window.setInterval(() => {
-  if (state.signedIn && !document.hidden && !rowDrag && !reorderPending && (!dialog.open || currentUpdateDialog() || currentNodeDetails())) void refresh();
+  if (state.signedIn && !document.hidden && !rowDrag && !reorderPending && (!dialog.open || currentUpdateDialog() || currentNodeDetails())) void refresh(true);
 }, 20000);

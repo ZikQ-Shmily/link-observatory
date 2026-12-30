@@ -44,11 +44,12 @@ const (
 )
 
 type settings struct {
-	passwordHash string
-	publicURL    string
-	releaseURL   string
-	installHash  string
-	cookieSecure bool
+	passwordHash   string
+	publicURL      string
+	releaseURL     string
+	installHash    string
+	cookieSecure   bool
+	trustedProxies []netip.Prefix
 }
 
 type loginFailures struct {
@@ -60,10 +61,16 @@ type server struct {
 	adminGate              sync.RWMutex
 	loginGate              sync.Mutex
 	mu                     sync.Mutex
+	persistMu              sync.Mutex
 	mailTestGate           sync.Mutex
 	nextMailTest           time.Time // Protected by mailTestGate.
 	cfg                    settings
 	state                  diskState
+	stateGen               uint64 // Protected by mu.
+	writtenGen             uint64 // Protected by persistMu.
+	dirty                  bool   // Protected by mu.
+	persistCh              chan struct{}
+	persistDebounce        time.Duration
 	filename               string
 	sessions               map[string]time.Time
 	failures               map[string]loginFailures
@@ -86,6 +93,7 @@ func main() {
 	defer lock.Close()
 	app := &server{
 		cfg: cfg, state: state, filename: filename,
+		persistCh: make(chan struct{}, 1), persistDebounce: 1500 * time.Millisecond,
 		sessions: make(map[string]time.Time), failures: make(map[string]loginFailures),
 	}
 	app.resolveLatestInstaller = newLatestInstaller().Resolve
@@ -99,9 +107,11 @@ func main() {
 	var workers sync.WaitGroup
 	workers.Go(func() { app.evaluateLoop(stop) })
 	workers.Go(func() { app.mailLoop(stop) })
+	workers.Go(func() { app.persistLoop(stop) })
 	defer func() {
 		cancel()
 		workers.Wait()
+		app.flushDirty()
 	}()
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpd.ListenAndServe() }()
@@ -168,7 +178,84 @@ func loadSettings() (settings, error) {
 			}
 		}
 	}
+	if rawProxies := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS")); rawProxies != "" {
+		proxies, err := parseTrustedProxies(rawProxies)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.trustedProxies = proxies
+	}
 	return cfg, nil
+}
+
+func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
+	for part := range strings.SplitSeq(raw, ",") {
+		item := strings.TrimSpace(part)
+		if item == "" {
+			continue
+		}
+		if strings.Contains(item, "/") {
+			prefix, err := netip.ParsePrefix(item)
+			if err != nil {
+				return nil, fmt.Errorf("TRUSTED_PROXY_CIDRS contains invalid CIDR %q", item)
+			}
+			prefixes = append(prefixes, prefix.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("TRUSTED_PROXY_CIDRS contains invalid IP %q", item)
+		}
+		addr = addr.Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return prefixes, nil
+}
+
+func (cfg settings) isTrustedProxy(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	for _, prefix := range cfg.trustedProxies {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *server) clientIP(r *http.Request) string {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		peer = r.RemoteAddr
+	}
+	peerAddr, err := netip.ParseAddr(strings.TrimSpace(peer))
+	if err != nil || !s.cfg.isTrustedProxy(peerAddr) {
+		return peer
+	}
+	var forwarded []string
+	for _, header := range r.Header.Values("X-Forwarded-For") {
+		for part := range strings.SplitSeq(header, ",") {
+			if item := strings.TrimSpace(part); item != "" {
+				forwarded = append(forwarded, item)
+			}
+		}
+	}
+	for i := len(forwarded) - 1; i >= 0; i-- {
+		addr, err := netip.ParseAddr(forwarded[i])
+		if err != nil {
+			break
+		}
+		addr = addr.Unmap()
+		if !s.cfg.isTrustedProxy(addr) {
+			return addr.String()
+		}
+	}
+	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		if addr, err := netip.ParseAddr(realIP); err == nil {
+			return addr.Unmap().String()
+		}
+	}
+	return peerAddr.Unmap().String()
 }
 
 func (cfg settings) releaseConfigured() bool {
@@ -182,7 +269,13 @@ func (s *server) routes() http.Handler {
 	}
 	mux := http.NewServeMux()
 	files := http.FileServer(http.FS(assets))
-	for _, path := range []string{"/styles.css", "/app.js", "/speed.js", "/speed-transfer.js", "/logo.svg", "/icon.svg"} {
+	staticPaths := []string{"/styles.css", "/app.js", "/speed.js", "/speed-transfer.js", "/logo.svg", "/icon.svg"}
+	staticETags := make(map[string]string, len(staticPaths))
+	for _, path := range staticPaths {
+		if data, err := fs.ReadFile(assets, strings.TrimPrefix(path, "/")); err == nil {
+			sum := sha256.Sum256(data)
+			staticETags[path] = `"` + hex.EncodeToString(sum[:12]) + `"`
+		}
 		mux.Handle("GET "+path, files)
 	}
 	mux.Handle("GET /{$}", files)
@@ -237,9 +330,31 @@ func (s *server) routes() http.Handler {
 			csp += "; connect-src " + s.speedCSP()
 		}
 		w.Header().Set("Content-Security-Policy", csp)
-		w.Header().Set("Cache-Control", "no-store")
+		if etag, ok := staticETags[r.URL.Path]; ok && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			w.Header().Set("ETag", etag)
+			w.Header().Set("Cache-Control", "no-cache")
+			if etagMatches(r.Header.Get("If-None-Match"), etag) {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		} else {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func etagMatches(header, etag string) bool {
+	if header == "" {
+		return false
+	}
+	for part := range strings.SplitSeq(header, ",") {
+		candidate := strings.TrimSpace(part)
+		if candidate == "*" || candidate == etag || strings.TrimPrefix(candidate, "W/") == etag {
+			return true
+		}
+	}
+	return false
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, into any, limit int64) bool {
@@ -341,7 +456,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	s.adminGate.RLock()
 	defer s.adminGate.RUnlock()
 
-	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+	peer := s.clientIP(r)
 	now := time.Now()
 	s.mu.Lock()
 	for ip, failure := range s.failures {
@@ -446,14 +561,111 @@ func validLabel(value string, max int) bool {
 		strings.IndexFunc(value, unicode.IsControl) == -1
 }
 
+func (s *server) persistSync(next diskState) error {
+	data, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	gen := s.stateGen + 1
+	s.persistMu.Lock()
+	err = writeStateBytes(s.filename, data)
+	if err == nil && gen > s.writtenGen {
+		s.writtenGen = gen
+	}
+	s.persistMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.state = next
+	s.stateGen = gen
+	s.dirty = false
+	return nil
+}
+
 func (s *server) commit(w http.ResponseWriter, state diskState) bool {
-	if err := writeState(s.filename, state); err != nil {
+	if err := s.persistSync(state); err != nil {
 		log.Printf("write state: %v", err)
 		writeError(w, http.StatusInternalServerError, "could not save changes")
 		return false
 	}
-	s.state = state
 	return true
+}
+
+func (s *server) commitDirty(next diskState) error {
+	if s.persistCh == nil {
+		return s.persistSync(next)
+	}
+	s.state = next
+	s.stateGen++
+	s.dirty = true
+	select {
+	case s.persistCh <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (s *server) flushDirty() {
+	s.mu.Lock()
+	if !s.dirty {
+		s.mu.Unlock()
+		return
+	}
+	data, err := json.Marshal(s.state)
+	gen := s.stateGen
+	filename := s.filename
+	s.mu.Unlock()
+	if err != nil {
+		log.Printf("encode state: %v", err)
+		return
+	}
+	s.persistMu.Lock()
+	if gen > s.writtenGen {
+		err = writeStateBytes(filename, data)
+		if err == nil {
+			s.writtenGen = gen
+		}
+	}
+	s.persistMu.Unlock()
+	if err != nil {
+		log.Printf("flush state: %v", err)
+		return
+	}
+	s.mu.Lock()
+	if s.stateGen == gen {
+		s.dirty = false
+	}
+	s.mu.Unlock()
+}
+
+func (s *server) persistLoop(ctx context.Context) {
+	debounce := s.persistDebounce
+	if debounce <= 0 {
+		debounce = 1500 * time.Millisecond
+	}
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+		s.flushDirty()
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.persistCh:
+			if timer == nil {
+				timer = time.NewTimer(debounce)
+				timerC = timer.C
+			}
+		case <-timerC:
+			timer = nil
+			timerC = nil
+			s.flushDirty()
+		}
+	}
 }
 
 func (s *server) register(w http.ResponseWriter, r *http.Request) {
@@ -591,9 +803,12 @@ func (s *server) agentReport(w http.ResponseWriter, r *http.Request) {
 	next := s.state
 	if node.ReturnTarget != "" {
 		next.setAgent(node)
-		if s.commit(w, next) {
-			w.WriteHeader(http.StatusNoContent)
+		if err := s.commitDirty(next); err != nil {
+			log.Printf("write state: %v", err)
+			writeError(w, http.StatusInternalServerError, "could not save changes")
+			return
 		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	node.Metrics = latestHostMetrics(node.Metrics, input.Metrics, heartbeatAt)
@@ -636,9 +851,12 @@ func (s *server) agentReport(w http.ResponseWriter, r *http.Request) {
 		items[target.ID] = updateSeries(series, result, present, interval)
 	}
 	next.Samples[node.ID] = items
-	if s.commit(w, next) {
-		w.WriteHeader(http.StatusNoContent)
+	if err := s.commitDirty(next); err != nil {
+		log.Printf("write state: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not save changes")
+		return
 	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func shellQuote(value string) string {
