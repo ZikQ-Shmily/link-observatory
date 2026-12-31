@@ -722,6 +722,25 @@ html, body {
 #ip-monitor-console .badge.warn { background: var(--warning-soft); color: var(--warning); }
 #ip-monitor-console .badge.quiet { background: var(--quiet-soft); color: var(--quiet); }
 
+#ip-monitor-console .runner-link {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  transition: opacity 140ms ease-out, transform 160ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #ip-monitor-console .runner-link:hover {
+    opacity: 0.82;
+  }
+}
+
+#ip-monitor-console .runner-link:active {
+  transform: scale(0.97);
+}
+
 /* Inline 12-round sparkbar in Overview table */
 #ip-monitor-console .spark-inline {
   display: inline-grid;

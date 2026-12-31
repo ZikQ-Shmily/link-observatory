@@ -46,6 +46,7 @@ const probeLabels = {
   unavailable: ["quiet", "不可用"], error: ["quiet", "探测错误"]
 };
 const nodeLabels = { pending: ["quiet", "待注册"], online: ["ok", "在线"], offline: ["quiet", "离线"] };
+const runnerLabels = { pending: ["quiet", "未部署"], offline: ["bad", "离线"], unavailable: ["warn", "NextTrace 不可用"], online: ["ok", "在线"] };
 
 function escape(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
@@ -163,6 +164,14 @@ function targetFilterBar() {
     '</div><input type="search" class="filter-search" data-target-search placeholder="筛选名称、域名或 IP…" value="' +
     escape(state.targetQuery) + '" aria-label="筛选监测目标"></div>';
 }
+function targetRunnerCell(target) {
+  const status = runnerLabels[target.runner] ?? runnerLabels.pending;
+  const version = target.runner_version ? '<code class="target-address">' +
+    agentVersion(target.runner_version, state.data.latest_probe_version) + "</code>" : "";
+  return '<button type="button" class="runner-link" data-action="target-routes" data-id="' + escape(target.id) +
+    '" title="查看路由追踪与回程端管理">' + badge(status) + "</button>" +
+    version + updateAvailable(target.runner_update_available) + updateStatus(target.runner_update);
+}
 function targetTable(editable = true) {
   const list = editable ? filteredTargets() : state.data.targets;
   const canReorder = editable && state.targetFilter === "all" && !state.targetQuery.trim();
@@ -172,13 +181,14 @@ function targetTable(editable = true) {
     const name = canReorder ? '<div class="reorder-name">' + reorderGrip(target) + '<div>' + link + "</div></div>" : link;
     const results = editable ?
       cell("大陆 TCPing", counts(target, "mainland", "tcp", true)) + cell("大陆 ICMP", counts(target, "mainland", "icmp", true)) +
-      cell("境外 TCPing", counts(target, "overseas", "tcp", true)) + cell("境外 ICMP", counts(target, "overseas", "icmp", true)) :
+      cell("境外 TCPing", counts(target, "overseas", "tcp", true)) + cell("境外 ICMP", counts(target, "overseas", "icmp", true)) +
+      cell("回程端", targetRunnerCell(target)) :
       cell("TCPing 对比", overviewCounts(target, "tcp")) + cell("ICMP 对比", overviewCounts(target, "icmp")) +
       cell("均延迟", averageTargetRTT(target)) + cell("近 12 轮趋势", overviewSpark(target));
     return '<tr data-state="' + verdict[0] + '"><td>' + name + "</td>" + results +
       cell("当前判定", badge(verdict)) + (editable ? cell("操作", action("编辑", "edit-target", target.id, false, true)) : "") + "</tr>";
   });
-  const headers = editable ? ["目标", "大陆 TCPing", "大陆 ICMP", "境外 TCPing", "境外 ICMP", "当前判定", "操作"] :
+  const headers = editable ? ["目标", "大陆 TCPing", "大陆 ICMP", "境外 TCPing", "境外 ICMP", "回程端", "当前判定", "操作"] :
     ["目标", "TCPing 对比", "ICMP 对比", "均延迟", "近 12 轮趋势", "当前判定"];
   const header = editable ? targetFilterBar() :
     '<div class="section-heading"><h2>目标可达性矩阵</h2><span class="subtle">陆 = 大陆观测 · 外 = 境外观测 · 点击目标查看路由</span></div>';
@@ -711,7 +721,8 @@ function render(animateNav = false) {
   if (state.view === "targets") {
     const searchActive = document.activeElement?.hasAttribute("data-target-search");
     const caret = searchActive ? document.activeElement.selectionStart : null;
-    content.innerHTML = heading("监测目标", "支持状态筛选、关键词检索与拖动排序", action("+ 添加目标", "target-form", "", true)) + targetTable();
+    const updateAll = state.data.release_configured ? action("一键更新", "batch-update") : "";
+    content.innerHTML = heading("监测目标", "支持状态筛选、关键词检索与拖动排序 · 点击回程端状态可直达路由追踪", updateAll + action("+ 添加目标", "target-form", "", true)) + targetTable();
     if (searchActive) {
       const input = content.querySelector("[data-target-search]");
       if (input) {
@@ -776,7 +787,7 @@ function navigate(view) {
   state.view = view;
   rememberPage();
   render(changed);
-  if (view === "nodes" || view === "detail") void refresh();
+  if (view === "nodes" || view === "targets" || view === "detail") void refresh();
 }
 function openTarget(id, panel = "connectivity", changeKey = "") {
   state.previous = state.view;
@@ -1197,7 +1208,7 @@ function showLogin(text = "", success = false) {
 async function refresh(background = false) {
   const request = ++latestRefresh;
   try {
-    const data = await api(state.view === "nodes" ? "state?probe_version=1" : "state");
+    const data = await api(state.view === "nodes" || state.view === "targets" ? "state?probe_version=1" : "state");
     if (request !== latestRefresh || rowDrag || reorderPending) return;
     const nextData = { ...data, nodes: data.nodes ?? [], targets: data.targets ?? [], events: data.events ?? [] };
     const signature = JSON.stringify(nextData);
@@ -1205,6 +1216,7 @@ async function refresh(background = false) {
     state.data = nextData;
     lastStateSignature = signature;
     for (const node of state.data.nodes) observeTask("node-update", node.id, node.update);
+    for (const target of state.data.targets) observeTask("return-update", target.id, target.runner_update);
     state.signedIn = true;
     message();
     if (state.view === "detail" && !state.data.targets.some(target => target.id === state.targetID)) {
@@ -1340,6 +1352,7 @@ root.addEventListener("click", async event => {
       navigate(state.previous);
       if (state.view === "overview" && routeView.changeKey) focusOverviewChange(routeView.changeKey);
     } else if (action === "detail" && target) openTarget(id);
+    else if (action === "target-routes" && target) openTarget(id, "routes");
     else if (action === "route-overview-change" && target) openTarget(id, "changes", button.dataset.changeKey);
     else if (action === "detail-panel" || action === "route-change-detail") {
       if (action === "route-change-detail") {

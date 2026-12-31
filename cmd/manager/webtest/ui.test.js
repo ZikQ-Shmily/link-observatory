@@ -20,9 +20,10 @@ test("styles.css avoids transition: all and provides reduced-motion rules", () =
   assert.match(css, /@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)/);
 });
 
-test("app.js supports full 144-round history spans and background diff-skip refresh", () => {
+test("app.js supports full 144-round history spans, target runner status, and background diff-skip refresh", () => {
   const js = readWeb("app.js");
   assert.match(js, /historySpans\s*=\s*\[12,\s*48,\s*144\]/);
   assert.match(js, /data-action="history-span"/);
+  assert.match(js, /data-action="target-routes"/);
   assert.match(js, /refresh\(true\)/);
 });
