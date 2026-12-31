@@ -52,10 +52,14 @@ type observation struct {
 
 type targetView struct {
 	protocol.Target
-	Verdict   string        `json:"verdict"`
-	Latest    []observation `json:"latest"`
-	History   []roundStatus `json:"history"`
-	CreatedAt time.Time     `json:"created_at"`
+	Verdict               string        `json:"verdict"`
+	Latest                []observation `json:"latest"`
+	History               []roundStatus `json:"history"`
+	CreatedAt             time.Time     `json:"created_at"`
+	Runner                string        `json:"runner"`
+	RunnerVersion         string        `json:"runner_version,omitempty"`
+	RunnerUpdateAvailable bool          `json:"runner_update_available,omitempty"`
+	RunnerUpdate          *updateView   `json:"runner_update,omitempty"`
 }
 
 type adminView struct {
@@ -92,9 +96,15 @@ func describeNode(node nodeRecord, now time.Time) nodeView {
 
 func describeTarget(state diskState, target targetRecord, now time.Time) targetView {
 	history := historyWithCounts(state, target)
+	runner := state.RouteRunners[target.ReturnRunner]
+	if target.ReturnRunner == "" || runner.ReturnTarget != target.ID {
+		runner = nodeRecord{}
+	}
 	view := targetView{
 		Target: target.Target, CreatedAt: target.CreatedAt, History: history,
 		Latest: []observation{}, Verdict: verdictPending,
+		Runner: runner.returnRunnerStatus(now), RunnerVersion: runner.Version,
+		RunnerUpdate: runner.updateView(now),
 	}
 	interval := state.ProbeIntervalSeconds
 	present := protocol.WindowStart(now.Unix(), interval)
@@ -161,16 +171,20 @@ func (s *server) adminState(w http.ResponseWriter, r *http.Request) {
 	for _, node := range state.Nodes {
 		view.Nodes = append(view.Nodes, describeNode(node, now))
 	}
+	for _, target := range state.Targets {
+		view.Targets = append(view.Targets, describeTarget(state, target, now))
+	}
 	if r.URL.Query().Get("probe_version") == "1" &&
-		slices.ContainsFunc(view.Nodes, func(node nodeView) bool { return node.Version != "" }) {
+		(slices.ContainsFunc(view.Nodes, func(node nodeView) bool { return node.Version != "" }) ||
+			slices.ContainsFunc(view.Targets, func(target targetView) bool { return target.RunnerVersion != "" })) {
 		latest, available := s.probeVersions(r.Context())
 		view.LatestProbeVersion = latest
 		for i := range view.Nodes {
 			view.Nodes[i].UpdateAvailable = protocol.NewerVersion(available, view.Nodes[i].Version)
 		}
-	}
-	for _, target := range state.Targets {
-		view.Targets = append(view.Targets, describeTarget(state, target, now))
+		for i := range view.Targets {
+			view.Targets[i].RunnerUpdateAvailable = protocol.NewerVersion(available, view.Targets[i].RunnerVersion)
+		}
 	}
 	rank := orderPositions(state.NodeOrder)
 	slices.SortFunc(view.Nodes, func(a, b nodeView) int {

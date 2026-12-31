@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -192,5 +193,74 @@ func TestDebouncedPersisterFlushesAndAvoidsStaleOverwrite(t *testing.T) {
 	}
 	if reloaded.ProbeIntervalSeconds != 240 {
 		t.Fatalf("persisted ProbeIntervalSeconds = %d, want 240", reloaded.ProbeIntervalSeconds)
+	}
+}
+
+func TestAdminStateIncludesTargetRunnerStatus(t *testing.T) {
+	s := newPasswordTestServer(t)
+	now := time.Now().UTC()
+	s.sessions["admin"] = now.Add(time.Hour)
+	sha := strings.Repeat("b", 64)
+	s.resolveLatestInstaller = func(context.Context) (installerRelease, error) {
+		return installerRelease{URL: officialReleaseDownloadPrefix + "v2.3.0", SHA256: sha, validUntil: now.Add(time.Minute)}, nil
+	}
+
+	s.state.RouteRunners = map[string]nodeRecord{
+		"ret-online": {
+			ID: "ret-online", ReturnTarget: "t-online", Credential: digest("cred-online-12345678901234567890"),
+			Version: "v2.2.6", LastSeen: now.Unix(), RouteReady: true, ManagedUpdates: true,
+		},
+		"ret-offline": {
+			ID: "ret-offline", ReturnTarget: "t-offline", Credential: digest("cred-offline-1234567890123456789"),
+			Version: "v2.3.0", LastSeen: now.Add(-10 * time.Minute).Unix(), RouteReady: true,
+		},
+	}
+	s.state.Targets = map[string]targetRecord{
+		"t-online":  {Target: protocol.Target{ID: "t-online", Name: "Online", IP: "192.0.2.1", Port: 443}, ReturnRunner: "ret-online"},
+		"t-offline": {Target: protocol.Target{ID: "t-offline", Name: "Offline", IP: "192.0.2.2", Port: 443}, ReturnRunner: "ret-offline"},
+		"t-pending": {Target: protocol.Target{ID: "t-pending", Name: "Pending", IP: "192.0.2.3", Port: 443}},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/state?probe_version=1", nil)
+	req.AddCookie(s.cookie("admin", 60))
+	w := httptest.NewRecorder()
+	s.routes().ServeHTTP(w, req)
+	passwordStatus(t, w, http.StatusOK)
+
+	var resp struct {
+		Latest  string `json:"latest_probe_version"`
+		Targets []struct {
+			ID                    string `json:"id"`
+			Runner                string `json:"runner"`
+			RunnerVersion         string `json:"runner_version"`
+			RunnerUpdateAvailable bool   `json:"runner_update_available"`
+		} `json:"targets"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Latest != "v2.3.0" {
+		t.Fatalf("latest_probe_version = %q, want v2.3.0", resp.Latest)
+	}
+	byID := make(map[string]struct {
+		runner string
+		ver    string
+		avail  bool
+	}, len(resp.Targets))
+	for _, item := range resp.Targets {
+		byID[item.ID] = struct {
+			runner string
+			ver    string
+			avail  bool
+		}{item.Runner, item.RunnerVersion, item.RunnerUpdateAvailable}
+	}
+	if got := byID["t-online"]; got.runner != "online" || got.ver != "v2.2.6" || !got.avail {
+		t.Fatalf("t-online runner view = %+v", got)
+	}
+	if got := byID["t-offline"]; got.runner != "offline" || got.ver != "v2.3.0" || got.avail {
+		t.Fatalf("t-offline runner view = %+v", got)
+	}
+	if got := byID["t-pending"]; got.runner != "pending" || got.ver != "" || got.avail {
+		t.Fatalf("t-pending runner view = %+v", got)
 	}
 }
